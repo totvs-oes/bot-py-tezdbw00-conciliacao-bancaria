@@ -4,6 +4,12 @@
     python -m conciliacao executar  [--data-movimento AAAA-MM-DD] [--rotinas transferencia,tarifa,...] [--dry-run | --ensaio] [--limite N]
     python -m conciliacao mapear    [--data-movimento AAAA-MM-DD]   # abre o Protheus logado + Playwright Inspector
     python -m conciliacao api       [--host 0.0.0.0] [--port 5001]  # API HTTP para sistemas externos dispararem execuções
+    python -m conciliacao verificar [--data-movimento AAAA-MM-DD]   # alerta se o relatório do dia não foi gerado
+
+Códigos de saída: 0 ok | 1 dia com pendências ou conta não conciliada | 2 falha técnica no Protheus |
+3 o dia não rodou (API de leitura fora, pasta vazia, feriado não cadastrado, configuração/YAML inválido, erro
+inesperado) ou, no "verificar", relatório do dia ausente. Em 2 e 3 TI e operação recebem e-mail (exceto se o próprio
+.env/Gerenciador de Credenciais estiver inválido: sem ele não há SMTP).
 """
 from __future__ import annotations
 
@@ -15,7 +21,11 @@ from datetime import date
 from conciliacao.configuracao import Ambiente, Cadastro, carregar_ambiente, carregar_cadastro
 from conciliacao.extratos.pastas import dia_util_anterior, eh_dia_util
 from conciliacao.modelos import Rotina
-from conciliacao.servico import Modo, Pedido, executar_dia
+from conciliacao.servico import (CODIGO_SAIDA, Desfecho, Modo, Pedido, avisar_falha, executar_dia,
+                                 verificar_relatorio)
+
+log = logging.getLogger("conciliacao")
+SAIDA_ERRO = CODIGO_SAIDA[Desfecho.ERRO_EXECUCAO]
 
 
 def _data(texto: str) -> date:
@@ -33,8 +43,8 @@ def _pedido(args, modo: Modo) -> Pedido:
 
 
 def comando_planejar(args, ambiente: Ambiente, cadastro: Cadastro) -> int:
-    executar_dia(_pedido(args, Modo.PLANEJAR), ambiente, cadastro)
-    return 0
+    resultado = executar_dia(_pedido(args, Modo.PLANEJAR), ambiente, cadastro)
+    return SAIDA_ERRO if resultado.desfecho == Desfecho.ERRO_EXECUCAO else 0
 
 
 def _hoje() -> date:
@@ -48,6 +58,22 @@ def comando_executar(args, ambiente: Ambiente, cadastro: Cadastro) -> int:
         return 0
     modo = Modo.PLANEJAR if args.dry_run else Modo.ENSAIO if args.ensaio else Modo.EXECUTAR
     return executar_dia(_pedido(args, modo), ambiente, cadastro).codigo_saida
+
+
+def comando_verificar(args, ambiente: Ambiente, cadastro: Cadastro) -> int:
+    """Alerta (TI e operação) se o relatório do movimento não foi gerado hoje: pega o que nenhum e-mail do robô avisa,
+    como servidor desligado, tarefa desabilitada ou configuração inválida. Agendar depois de cada execução."""
+    hoje = _hoje()
+    if args.data_movimento is None and not eh_dia_util(hoje, ambiente.feriados):
+        log.info("Hoje (%s) não é dia útil: nada a verificar.", hoje.strftime("%d/%m/%Y"))
+        return 0
+    movimento = args.data_movimento or dia_util_anterior(hoje, ambiente.feriados)
+    if problema := verificar_relatorio(ambiente, movimento, hoje):
+        log.error(problema)
+        avisar_falha(ambiente, f"[Conciliação] ALERTA: sem relatório do movimento de {movimento:%d/%m/%Y}", problema)
+        return SAIDA_ERRO
+    log.info("Relatório do movimento de %s gerado hoje.", movimento.strftime("%d/%m/%Y"))
+    return 0
 
 
 def comando_mapear(args, ambiente: Ambiente, cadastro: Cadastro) -> int:
@@ -97,11 +123,25 @@ def main(argv: list[str] | None = None) -> int:
     p_api = sub.add_parser("api", help="Sobe a API HTTP (POST /execucoes) para sistemas externos")
     p_api.add_argument("--host", default="0.0.0.0")
     p_api.add_argument("--port", type=int, default=5001)
+    p_verificar = sub.add_parser("verificar", help="Alerta se o relatório do dia não foi gerado (agendar após as execuções)")
+    p_verificar.add_argument("--data-movimento", type=_data)
 
     args = parser.parse_args(argv)
     comandos = {"planejar": comando_planejar, "executar": comando_executar, "mapear": comando_mapear,
-                "api": comando_api}
-    return comandos[args.comando](args, carregar_ambiente(), carregar_cadastro())
+                "api": comando_api, "verificar": comando_verificar}
+    try:
+        ambiente = carregar_ambiente()
+    except Exception:  # noqa: BLE001 — sem o ambiente não há SMTP: só o log e o código de saída (e o "verificar")
+        log.exception("Configuração (.env / Gerenciador de Credenciais) inválida: nada foi executado")
+        return SAIDA_ERRO
+    try:
+        return comandos[args.comando](args, ambiente, carregar_cadastro())
+    except Exception as erro:  # noqa: BLE001 — ex.: config/*.yaml inválido; falha do dia já é tratada em executar_dia
+        detalhe = f"{type(erro).__name__}: {erro}"
+        log.exception("Comando '%s' interrompido: %s", args.comando, detalhe)
+        if args.comando in ("executar", "verificar"):   # execuções agendadas; os demais são manuais
+            avisar_falha(ambiente, f"[Conciliação] FALHA: comando '{args.comando}' interrompido", detalhe)
+        return SAIDA_ERRO
 
 
 if __name__ == "__main__":

@@ -50,7 +50,9 @@ class PedidoExecucao(BaseModel):
 
 
 class ResultadoExecucaoApi(BaseModel):
-    desfecho: Desfecho = Field(description="ok | com_pendencias (ação humana: ver relatório) | falha (TI notificada)")
+    desfecho: Desfecho = Field(description="ok | com_pendencias (ação humana: ver relatório) | falha (no Protheus, TI "
+                                           "notificada) | erro_execucao (o dia não rodou: API de leitura fora, pasta "
+                                           "vazia, configuração; TI notificada)")
     itens_planejados: int
     pendencias: int
     status_itens: dict[str, int] = Field(description="Quantidade de lançamentos por status (concluido, erro, incerto...).")
@@ -178,7 +180,9 @@ def criar_app(ambiente: Optional[Ambiente] = None, cadastro: Optional[Cadastro] 
             try:
                 resultado = executar(pedido, ambiente, cadastro)
                 execucao.resultado = _resultado_api(resultado)
-                execucao.status = FALHOU if resultado.desfecho == Desfecho.FALHA else CONCLUIDA
+                execucao.status = FALHOU if resultado.desfecho in (Desfecho.FALHA, Desfecho.ERRO_EXECUCAO) else CONCLUIDA
+                if resultado.desfecho == Desfecho.ERRO_EXECUCAO:
+                    execucao.erro = resultado.erro
             except Exception as erro:  # noqa: BLE001 — qualquer erro precisa chegar ao sistema externo
                 log.exception("Execução %s falhou", execucao.id)
                 execucao.status, execucao.erro = FALHOU, f"{type(erro).__name__}: {erro}"

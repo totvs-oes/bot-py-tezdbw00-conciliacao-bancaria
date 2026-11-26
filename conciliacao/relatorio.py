@@ -20,6 +20,9 @@ class ResultadoExecucao:
     erro_geral: Optional[str] = None
 
 
+MARCA_SIMULACAO = "**Simulação (dry-run)**"   # relatório do modo planejar (servico.verificar_relatorio)
+
+
 def _descricao(item: ItemPlano) -> str:
     if isinstance(item, Transferencia):
         return f"{item.origem} → {item.destino}"
@@ -33,7 +36,7 @@ def gerar_markdown(plano: Plano, resultado: Optional[ResultadoExecucao] = None, 
     dia = f"{plano.data_movimento:%d/%m/%Y}"
     linhas = [f"# Conciliação bancária — movimento de {dia}", ""]
     if simulado:
-        linhas += ["> **Simulação (dry-run)**: nada foi lançado no Protheus. Documentos são provisórios.", ""]
+        linhas += [f"> {MARCA_SIMULACAO}: nada foi lançado no Protheus. Documentos são provisórios.", ""]
     if resultado.erro_geral:
         linhas += [f"> ❌ **Execução interrompida:** {resultado.erro_geral}", ""]
 

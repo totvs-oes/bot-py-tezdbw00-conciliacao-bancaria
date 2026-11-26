@@ -120,6 +120,17 @@ def test_falha_tecnica_e_erro_inesperado_viram_falhou(ambiente, cadastro):
     assert final["status"] == "falhou" and final["erro"].startswith("FileNotFoundError: Nenhum PDF")
 
 
+def test_dia_que_nao_rodou_vira_falhou_com_o_erro(ambiente, cadastro):
+    """executar_dia não levanta mais: pasta vazia, API de leitura fora etc. voltam como Desfecho.ERRO_EXECUCAO."""
+    def executar(pedido, _ambiente, _cadastro):
+        return ResultadoDia(data_movimento=pedido.data_movimento, modo=pedido.modo, desfecho=Desfecho.ERRO_EXECUCAO,
+                            relatorio=None, erro="FileNotFoundError: Nenhum PDF encontrado em R:\\...")
+    cliente = _cliente(ambiente, cadastro, executar)
+    final = _esperar_fim(cliente, cliente.post("/execucoes", headers=CABECALHO, json={}).json()["id"])
+    assert final["status"] == "falhou" and final["resultado"]["desfecho"] == "erro_execucao"
+    assert final["erro"].startswith("FileNotFoundError: Nenhum PDF")
+
+
 def test_pedido_invalido_recebe_422(ambiente, cadastro):
     cliente = _cliente(ambiente, cadastro, ExecutorFalso())
     for corpo in ({"rotinas": ["inexistente"]}, {"modo": "gravar_tudo"}, {"limite": 0}, {"data_movimento": "09/09"}):

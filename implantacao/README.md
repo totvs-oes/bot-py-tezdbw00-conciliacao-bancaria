@@ -46,6 +46,7 @@ Importe os dois arquivos em **Agendador de Tarefas > Ação > Importar tarefa...
 |---|---|---|---|
 | `tarefa_api_leitura.xml` | API de leitura em `127.0.0.1:5000`, sem janela (`executar_api.py`), log em `logs\api.log` | todo dia 07:50 (se já estiver no ar, não sobe outra); reinicia até 3x se cair | habilitada |
 | `tarefa_robo.xml` | `python -m conciliacao executar` (movimento do dia útil anterior) | seg a sex 08:00 e 14:00 (reprocessamento) | **desabilitada** |
+| `tarefa_verificacao.xml` | `python -m conciliacao verificar`: alerta por e-mail se o relatório do dia não foi gerado | seg a sex 14:30 e 17:00 (ajustar para depois dos horários do robô) | **desabilitada** |
 
 Na importação, confira na aba Geral o usuário (`rpa.aeroflex`) e "Executar somente quando o usuário estiver conectado".
 Os caminhos das ações são `C:\RPA\...`: ajuste na aba Ações se as pastas forem outras.
@@ -58,6 +59,19 @@ Os caminhos das ações são `C:\RPA\...`: ajuste na aba Ações se as pastas fo
 - Às 14:00 o robô roda de novo o mesmo movimento: pega extratos que chegaram depois das 08:00 e o que a equipe
   corrigiu. Não duplica nada (controle de idempotência) e não reconcilia contas já conciliadas. Para mudar o
   horário: propriedades da tarefa > Disparadores.
+
+### Falhas e alertas
+
+| Código de saída (aba Histórico, "Resultado da última execução") | Significado | E-mail |
+|---|---|---|
+| 0 | Tudo lançado e conciliado | operação (relatório do dia) |
+| 1 | Dia com pendências ou conta não conciliada | operação (relatório do dia) |
+| 2 | Falha técnica no Protheus (depois da nova tentativa) | TI + operação |
+| 3 | O dia não rodou: API de leitura fora, pasta vazia (extratos não salvos ou feriado não cadastrado em `FERIADOS`), `config/*.yaml` inválido, erro inesperado; no `verificar`, relatório do dia ausente | TI + operação |
+
+O `verificar` pega o que nenhum e-mail do robô avisa: tarefa desabilitada ou que não disparou, robô travado. Limites:
+com o próprio `.env`/Gerenciador de Credenciais inválido não há SMTP, então nem o robô nem o `verificar` mandam e-mail
+(o código 3 fica só no Histórico das tarefas); com o servidor desligado, nenhuma das tarefas roda.
 
 `API_EXTRATOS_URL` do robô: `http://127.0.0.1:5000/extratos` (no Windows, `localhost` resolve primeiro para o
 IPv6 `::1`, e a API escuta só no IPv4).
