@@ -16,12 +16,14 @@ from typing import Callable, Optional
 from conciliacao.modelos import Conta, Rendimento, Tarifa, Transferencia, formatar_brl
 from conciliacao.protheus import seletores as s
 from conciliacao.protheus.sessao import SessaoProtheus
-from conciliacao.protheus.tela import ErroDeTela, Tela
+from conciliacao.protheus.tela import TIMEOUT_GRAVACAO, ErroDeTela, Tela
 
 log = logging.getLogger(__name__)
 
-ESPERA_POS_GRAVAR = 45  # s: a tela contábil apareceu ~10 s depois do Salvar na homologação
+ESPERA_POS_GRAVAR = 45  # s: só depois disso o formulário em branco (sem tela contábil) conta como gravado
 ESPERA_REABERTURA = 15  # s: o formulário em branco reabre alguns segundos depois da tela contábil
+ESPERA_CLIQUE_IGNORADO = 8  # s: antes disso o formulário intacto é só o Protheus validando o último campo
+MAX_CLIQUES_GRAVAR = 3      # cliques em Salvar, cada novo só com prova de que o anterior não chegou ao servidor
 
 
 def _conferir(tela: Tela, esperado: list[tuple[str, int, object]]) -> None:
@@ -59,13 +61,20 @@ def _gravar(tela: Tela, botao: str, rotulo_historico: str, historico: str, cance
         Salvar -> formulário fecha (~2 s) -> diálogo "Lancamentos Contabeis" (~10 s) -> Salvar nele
                -> o Protheus reabre um formulário EM BRANCO (inclusão contínua) -> Cancelar
 
-    Nunca repete o clique se ele pode ter gravado: só clica de novo se o formulário continua aberto
-    COM os nossos dados (= o Protheus ignorou o clique enquanto validava o último campo).
+    Espera até TIMEOUT_GRAVACAO (Protheus lento). Prova de gravação: a tela contábil, ou o formulário reaberto EM
+    BRANCO (depois de ESPERA_POS_GRAVAR, sem contabilização on-line). Sem prova no prazo -> ErroDeTela: o item fica
+    "incerto" (conferência humana), nunca "concluido" (06/11/2026: R$ 900.000,00 dados como gravados sem gravar).
+
+    Só clica de novo com PROVA de que o clique foi ignorado: formulário intacto com os nossos dados e nenhum quadro
+    enviado ao servidor desde o clique (o servidor nem recebeu o Salvar). Formulário intacto não basta: com o
+    Protheus lento ele continua preenchido enquanto o servidor grava, e clicar de novo duplicaria o lançamento.
     """
-    for tentativa in range(1, 4):
+    limite = TIMEOUT_GRAVACAO / 1000
+    for tentativa in range(1, MAX_CLIQUES_GRAVAR + 1):
+        quadros_antes = tela.quadros_enviados()
         tela.botao(botao, f"botao_{botao}").click()
         inicio = time.monotonic()
-        while time.monotonic() - inicio < ESPERA_POS_GRAVAR:
+        while (decorrido := time.monotonic() - inicio) < limite:
             tela.page.wait_for_timeout(1000)
             tela.verificar_mensagem()  # help/erro do Protheus -> MensagemProtheus (item vira "incerto")
             contabil = tela.page.locator(s.CONTABIL_DIALOGO)
@@ -75,34 +84,33 @@ def _gravar(tela: Tela, botao: str, rotulo_historico: str, historico: str, cance
                 _esperar_sumir(tela, contabil.first, "Lancamentos Contabeis")
                 _cancelar_formulario_em_branco(tela, rotulo_historico, cancelar)
                 return
-            ainda_preenchido = tela.valor_do_campo(rotulo_historico) == historico
-            if ainda_preenchido and time.monotonic() - inicio > 8:
-                break  # clique ignorado: formulário intacto, nada gravado -> pode clicar de novo
+            valor = tela.valor_do_campo(rotulo_historico)
+            if valor == "" and decorrido >= ESPERA_POS_GRAVAR:
+                log.warning("Gravado sem tela de lançamento contábil (formulário reabriu em branco em %.0fs)", decorrido)
+                _fechar_em_branco(tela, rotulo_historico, cancelar)
+                return
+            if (valor == historico and decorrido >= ESPERA_CLIQUE_IGNORADO
+                    and _clique_nao_chegou_ao_servidor(tela, quadros_antes)):
+                break
         else:
-            _confirmar_gravacao_sem_tela_contabil(tela, rotulo_historico, cancelar)
-            return
-        log.info("'%s' ignorado pelo Protheus (tentativa %d); formulário intacto, clicando de novo", botao, tentativa)
+            caminho = tela.diagnostico("gravacao_nao_confirmada")
+            depois = tela.quadros_enviados()
+            trafego = "sem websocket observado" if quadros_antes is None else f"{depois - quadros_antes} quadro(s) enviados"
+            raise ErroDeTela(f"Gravação não confirmada em {limite:.0f}s (sem tela contábil e sem formulário em branco "
+                             f"depois do '{botao}'; {trafego}); não clicado de novo para não duplicar. Conferir no "
+                             f"Protheus se o lançamento existe. Diagnóstico: {caminho}")
+        log.info("'%s' ignorado pelo Protheus (tentativa %d): formulário intacto e nada enviado ao servidor; "
+                 "clicando de novo", botao, tentativa)
     caminho = tela.diagnostico("gravar_sem_efeito")
-    raise ErroDeTela(f"'{botao}' clicado 3 vezes sem efeito (formulário continua preenchido). Diagnóstico: {caminho}")
+    raise ErroDeTela(f"'{botao}' clicado {MAX_CLIQUES_GRAVAR} vezes sem chegar ao servidor (formulário continua "
+                     f"preenchido). Diagnóstico: {caminho}")
 
 
-def _confirmar_gravacao_sem_tela_contabil(tela: Tela, rotulo_historico: str, cancelar: str) -> None:
-    """Não veio a tela contábil em ESPERA_POS_GRAVAR. Só o formulário reaberto EM BRANCO prova que gravou; sem essa
-    prova, levanta erro (o item fica "incerto", para conferência humana). Em 06/11/2026 o campo Histórico não pôde
-    ser lido por todo esse tempo, o robô deu "concluido" e a transferência BB -> Itaú de R$ 900.000,00 ficou no
-    formulário aberto, sem gravar."""
-    limite = time.monotonic() + ESPERA_REABERTURA
-    while True:
-        if tela.valor_do_campo(rotulo_historico) == "":
-            log.warning("Gravado sem tela de lançamento contábil em %ss", ESPERA_POS_GRAVAR)
-            _fechar_em_branco(tela, rotulo_historico, cancelar)
-            return
-        if time.monotonic() >= limite:
-            break
-        tela.page.wait_for_timeout(1000)
-    caminho = tela.diagnostico("gravacao_nao_confirmada")
-    raise ErroDeTela(f"Gravação não confirmada: sem tela contábil e sem formulário em branco depois do salvar. "
-                     f"Conferir no Protheus se o lançamento existe. Diagnóstico: {caminho}")
+def _clique_nao_chegou_ao_servidor(tela: Tela, quadros_antes: Optional[int]) -> bool:
+    """Prova de clique ignorado: o navegador não mandou nenhum quadro ao servidor desde o clique. Sem websocket
+    observado (aba já logada via CDP) não há prova: não clica de novo."""
+    depois = tela.quadros_enviados()
+    return quadros_antes is not None and depois == quadros_antes
 
 
 def _esperar_sumir(tela: Tela, elemento, descricao: str, timeout: int = 60) -> None:

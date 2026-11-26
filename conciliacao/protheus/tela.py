@@ -119,6 +119,21 @@ class Tela:
         self._filiais_aparece: Optional[bool] = None   # o diálogo "Filiais" aparece neste ambiente?
         self.pasta_prints.mkdir(parents=True, exist_ok=True)
         page.set_default_timeout(TIMEOUT_PADRAO)
+        # Quadros enviados pelo websocket do WebApp ao servidor do Protheus: prova de que um clique chegou (ou não) ao
+        # servidor. Só conta os websockets abertos depois desta Tela (login feito por ela); aba já logada via CDP = None.
+        self._quadros_enviados: Optional[int] = None
+        page.on("websocket", self._observar_websocket)
+
+    def _observar_websocket(self, websocket) -> None:
+        self._quadros_enviados = self._quadros_enviados or 0
+
+        def contar(_quadro) -> None:
+            self._quadros_enviados += 1
+        websocket.on("framesent", contar)
+
+    def quadros_enviados(self) -> Optional[int]:
+        """Quantos quadros o navegador mandou ao servidor do Protheus até agora (None: sem websocket observado)."""
+        return self._quadros_enviados
 
     # ------------------------------------------------------------------
     def print(self, nome: str) -> Path:
