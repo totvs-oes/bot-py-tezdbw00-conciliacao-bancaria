@@ -16,43 +16,56 @@ class ErroApiExtratos(Exception):
     pass
 
 
-def transcrever(arquivos: list[Path], url: str, token: str) -> dict[str, list[dict]]:
+# Falhas que valem para TODOS os arquivos: aí o dia é abortado (falha técnica, TI notificada). Qualquer outro erro é de
+# um arquivo só: ele entra como "não lido" (pendência no relatório) e os demais seguem.
+SEM_CONEXAO = (httpx.ConnectError, httpx.ConnectTimeout)   # API fora do ar
+STATUS_FATAIS = (401, 403)                                  # token recusado
+STATUS_FATAIS_SFTP = STATUS_FATAIS + (502, 503)             # SFTP do cliente fora ou não configurado na API
+
+
+def transcrever(arquivos: list[Path], url: str, token: str,
+                transporte: Optional[httpx.BaseTransport] = None) -> dict[str, list[dict]]:
     """Envia os PDFs um a um (um arquivo ruim não derruba os outros) e junta as respostas.
 
     Retorna o mesmo formato da API: {"banco_0237": [ExtratoConta, ...], ...}.
-    Arquivo rejeitado (400/413) entra como extrato com metodo "nenhum" e aviso.
-    Falha de conexão/autenticação/servidor levanta ErroApiExtratos (falha técnica).
+    Arquivo com erro (HTTP 4xx/5xx ou sem resposta a tempo) entra como extrato com metodo "nenhum" e aviso.
+    Sem conexão com a API ou token recusado levanta ErroApiExtratos (falha técnica).
     """
     if not token:
         raise ErroApiExtratos("API_EXTRATOS_TOKEN não configurado no .env")
 
     resultado: dict[str, list[dict]] = {}
-    with httpx.Client(timeout=TIMEOUT, headers={"Authorization": f"Bearer {token}"}) as cliente:
+    with httpx.Client(timeout=TIMEOUT, transport=transporte, headers={"Authorization": f"Bearer {token}"}) as cliente:
         for arquivo in arquivos:
             log.info("Enviando %s para a API de extratos", arquivo.name)
             try:
                 with open(arquivo, "rb") as f:
                     resposta = cliente.post(url, files={"arquivos": (arquivo.name, f, "application/pdf")})
-            except httpx.HTTPError as erro:
+            except SEM_CONEXAO as erro:
                 raise ErroApiExtratos(f"Sem conexão com a API de extratos ({erro})") from erro
-
-            if resposta.status_code in (400, 413):
-                resultado.setdefault("banco_desconhecido", []).append(_rejeitado(arquivo.name, resposta))
+            except (httpx.HTTPError, OSError) as erro:
+                _nao_lido(resultado, arquivo.name, f"Falha ao enviar para a API ({type(erro).__name__}: {erro})")
                 continue
-            if resposta.status_code >= 300:
-                raise ErroApiExtratos(f"{arquivo.name}: HTTP {resposta.status_code} {resposta.text[:300]}")
-
-            for chave, extratos in resposta.json().items():
-                resultado.setdefault(chave, []).extend(extratos)
+            _juntar(resultado, arquivo.name, resposta, STATUS_FATAIS)
     return resultado
 
 
-def _rejeitado(nome: str, resposta: httpx.Response) -> dict:
-    return {
-        "arquivo": nome, "metodo": "nenhum", "conta": None, "lancamentos": [],
-        "aviso": f"Rejeitado pela API (HTTP {resposta.status_code}): {resposta.text[:300]}",
+def _juntar(resultado: dict[str, list[dict]], nome: str, resposta: httpx.Response, fatais: tuple[int, ...]) -> None:
+    if resposta.status_code in fatais:
+        raise ErroApiExtratos(f"{nome}: HTTP {resposta.status_code} {resposta.text[:300]}")
+    if resposta.status_code >= 300:
+        _nao_lido(resultado, nome, f"Não lido pela API (HTTP {resposta.status_code}): {resposta.text[:300]}")
+        return
+    for chave, extratos in resposta.json().items():
+        resultado.setdefault(chave, []).extend(extratos)
+
+
+def _nao_lido(resultado: dict[str, list[dict]], nome: str, aviso: str) -> None:
+    log.warning("%s: %s", nome, aviso)
+    resultado.setdefault("banco_desconhecido", []).append({
+        "arquivo": nome, "metodo": "nenhum", "conta": None, "lancamentos": [], "aviso": aviso,
         "conferencia": {"saldo_anterior": None, "saldo_final": None, "ok": None},
-    }
+    })
 
 
 # ---------------------------------------------------------------------------
@@ -123,8 +136,9 @@ def transcrever_sftp(arquivos: list[PurePath], url: str, token: str,
                      transporte: Optional[httpx.BaseTransport] = None) -> dict[str, list[dict]]:
     """Pede à API que baixe do SFTP e leia cada PDF (um por chamada, como no envio local).
 
-    Arquivo com problema volta da API como extrato com metodo "nenhum" e aviso.
-    Falha do SFTP (502), API sem SFTP configurado (503) ou sem conexão levantam ErroApiExtratos.
+    Arquivo com problema volta da API como extrato com metodo "nenhum" e aviso; erro HTTP ou sem resposta a tempo
+    num arquivo também vira "não lido". Sem conexão com a API, token recusado, falha do SFTP (502) ou API sem SFTP
+    configurado (503) levantam ErroApiExtratos: valem para todos os arquivos.
     """
     resultado: dict[str, list[dict]] = {}
     with _cliente(url, token, transporte) as cliente:
@@ -133,10 +147,10 @@ def transcrever_sftp(arquivos: list[PurePath], url: str, token: str,
             log.info("Lendo %s do SFTP pela API de extratos", caminho)
             try:
                 resposta = cliente.post("/extratos/sftp", json={"arquivos": [caminho]})
-            except httpx.HTTPError as erro:
+            except SEM_CONEXAO as erro:
                 raise ErroApiExtratos(f"Sem conexão com a API de extratos ({erro})") from erro
-            if resposta.status_code >= 300:
-                raise ErroApiExtratos(f"{caminho}: HTTP {resposta.status_code} {resposta.text[:300]}")
-            for chave, extratos in resposta.json().items():
-                resultado.setdefault(chave, []).extend(extratos)
+            except httpx.HTTPError as erro:
+                _nao_lido(resultado, arquivo.name, f"Falha ao pedir o arquivo à API ({type(erro).__name__}: {erro})")
+                continue
+            _juntar(resultado, arquivo.name, resposta, STATUS_FATAIS_SFTP)
     return resultado
