@@ -10,3 +10,5 @@ dados/
 .claude
 CLAUDE.md
 saida_producao
+# Contas reais da cliente (o git só tem o modelo sintético config/contas.exemplo.yaml)
+config/contas.yaml

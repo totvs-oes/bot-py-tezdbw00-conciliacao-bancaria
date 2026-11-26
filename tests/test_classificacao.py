@@ -14,15 +14,15 @@ def _lancamento(cadastro, conta, historico, operacao):
 
 @pytest.mark.parametrize("conta, historico, operacao, categoria, regra", [
     # Liberação de caução/vinculada (lado dono = débito na caução)
-    ("bradesco_caucao", "TRANSF.EXCEDENTEGARANTIA 06349 00505420 4975", "debito", "transferencia", "liberacao_caucao"),
-    ("itau_caucao", "TEG EX GAR 4685-0008311-7", "debito", "transferencia", "liberacao_caucao"),
-    ("safra_vinculada", "LIBERACAO DE VINCULADA 5802757", "debito", "transferencia", "liberacao_caucao"),
+    ("bradesco_caucao", "TRANSF.EXCEDENTEGARANTIA 07450 00617530 4975", "debito", "transferencia", "liberacao_caucao"),
+    ("itau_caucao", "TEG EX GAR 5796-0009422-7", "debito", "transferencia", "liberacao_caucao"),
+    ("safra_vinculada", "LIBERACAO DE VINCULADA 6913867", "debito", "transferencia", "liberacao_caucao"),
     ("santander_caucao_376", "SALDO VINCULADO LIBERADO 000000", "debito", "transferencia", "liberacao_caucao"),
     ("abc_caucao", "TRANSFERENCIA ENTRE C/C", "debito", "transferencia", "liberacao_caucao"),
     # Mesmo movimento visto pela conta corrente
-    ("bradesco_cc", "TRANSF.EXCEDENTEGARANTIA 06349 00031798 4975", "credito", "contrapartida", "contrapartida_liberacao"),
-    ("itau_cc", "TEG EX GAR 4685-0008311-7", "credito", "contrapartida", "contrapartida_liberacao"),
-    ("safra_cc", "LIBERACAO DE CONTA VINCULADA 3266131", "credito", "contrapartida", "contrapartida_liberacao"),
+    ("bradesco_cc", "TRANSF.EXCEDENTEGARANTIA 07450 00042808 4975", "credito", "contrapartida", "contrapartida_liberacao"),
+    ("itau_cc", "TEG EX GAR 5796-0009422-7", "credito", "contrapartida", "contrapartida_liberacao"),
+    ("safra_cc", "LIBERACAO DE CONTA VINCULADA 4377241", "credito", "contrapartida", "contrapartida_liberacao"),
     ("santander_cc", "TRANSF VALORES MESMA TITULARI DADE 000000", "credito", "contrapartida", "contrapartida_liberacao"),
     ("abc_cc", "TRANSFERENCIA ENTRE C/C", "credito", "contrapartida", "contrapartida_liberacao"),
     # Aplicações
@@ -59,7 +59,7 @@ def _lancamento(cadastro, conta, historico, operacao):
     ("safra_cc", "DEVOLUCAO DE TED E BCO 403 A F NOBRE E CIA LTDA 000/0001-67 30383", "credito", "fora_do_escopo",
      "fora_do_escopo"),
     # 14/10/2026: despesa de protesto do Bradesco é tarifa
-    ("bradesco_cc", "DESPESAS DE PROTESTO 2003179", "debito", "tarifa", "tarifa"),
+    ("bradesco_cc", "DESPESAS DE PROTESTO 2004280", "debito", "tarifa", "tarifa"),
     # 15/10/2026: débito "COB..." da Caixa é sempre tarifa, inclusive códigos novos
     ("caixa_cc", "COB EST137 71026 01:34:42", "debito", "tarifa", "tarifa_cobranca_caixa"),
     ("caixa_cc", "COB MAN061 131026 01:55:41", "debito", "tarifa", "tarifa"),
@@ -82,7 +82,7 @@ def _lancamento(cadastro, conta, historico, operacao):
     ("bb_cc", "Capital de Giro Amortização Parcela 3/12", "debito", "acao_manual", "amortizacao_contrato"),
     ("bb_cc", "AMORT CAP GIRO 123456", "debito", "acao_manual", "amortizacao_contrato"),
     ("tribanco_cc", "TAR MANUTENCAO C/C-REF.09/2026", "debito", "tarifa", "tarifa"),
-    ("tribanco_cc", "TED C RECEBIDA-MARTINS COMERCIO E S", "credito", "fora_do_escopo", "fora_do_escopo"),
+    ("tribanco_cc", "TED C RECEBIDA-EMPRESA EXEMPLO E S", "credito", "fora_do_escopo", "fora_do_escopo"),
     ("bb_cc", "Liquid Contr Câmbio Exp", "credito", "acao_manual", "cambio_bb"),
     ("bb_cc", "Débito Serv.Cambio", "debito", "acao_manual", "cambio_bb"),
     # 23/10/2026: tarifa de câmbio do BB tem natureza própria (test_tarifa_de_cambio_bb_usa_natureza_de_importacao)
@@ -93,9 +93,9 @@ def _lancamento(cadastro, conta, historico, operacao):
     ("santander_cc", "TED RECEBIDA 02777131000105 000000", "credito", "fora_do_escopo", "fora_do_escopo"),
     ("santander_cc", "PAGFOR PIX OUTRA INST- DIFEREN TIT 000000", "debito", "acao_manual", "pagfor_outra_titularidade"),
     ("santander_cc", "PAGFOR PIX OUTRA INST- MESMA TIT 000000", "debito", "fora_do_escopo", "fora_do_escopo"),
-    ("bradesco_cc", "RECEBIMENTO FORNECEDOR BOTICA COML FARMACEUTICA LTDA 3006349", "credito", "acao_manual", "baixa_manual_cliente"),
-    ("bradesco_cc", "RECEBIMENTO FORNECEDOR GLOBAL SOLUCOES FINANCEIRAS LTDA 506349", "credito", "acao_manual", "baixa_manual_cliente"),
-    ("bradesco_cc", "RECEBIMENTO FORNECEDOR OUTRA EMPRESA LTDA 506349", "credito", "nao_reconhecido", None),
+    ("bradesco_cc", "RECEBIMENTO FORNECEDOR BOTICA COML FARMACEUTICA LTDA 3007450", "credito", "acao_manual", "baixa_manual_cliente"),
+    ("bradesco_cc", "RECEBIMENTO FORNECEDOR GLOBAL SOLUCOES FINANCEIRAS LTDA 507450", "credito", "acao_manual", "baixa_manual_cliente"),
+    ("bradesco_cc", "RECEBIMENTO FORNECEDOR OUTRA EMPRESA LTDA 507450", "credito", "nao_reconhecido", None),
     ("bradesco_cc", "PARCELAMENTO DE DARF PARCELAMENTO DE DARF-10318 2840303", "debito", "acao_manual", "baixa_manual_cliente"),
     ("bb_cc", "Transferência recebida 30/10 09:08 ARES ASSESSORIA EM COMER", "credito", "acao_manual", "baixa_manual_cliente"),
     ("bb_cc", "Transferência enviada 22/10 10:02 ARES ASSESSORIA EM COMER", "debito", "acao_manual", "baixa_manual_cliente"),
@@ -108,7 +108,7 @@ def _lancamento(cadastro, conta, historico, operacao):
     ("abc_cc", "TARIFA MANUTENCAO TIT.VENCIDO", "debito", "tarifa", "tarifa"),
     ("abc_cc", "PAGTO. DESPESAS DE CARTORIO", "debito", "tarifa", "tarifa"),
     ("itau_cc", "TAR/CUSTAS COBRANCA", "debito", "tarifa_agrupada", "tarifa_agrupada_itau"),  # cliente 05/10
-    ("itau_cc", "TAR NEGAT EXC 468506896", "debito", "tarifa", "tarifa"),
+    ("itau_cc", "TAR NEGAT EXC 468507907", "debito", "tarifa", "tarifa"),
     ("caixa_cc", "COB LOTERI 090926", "debito", "tarifa", "tarifa"),
     ("caixa_cc", "COB COMPE 090926", "debito", "tarifa", "tarifa"),
     ("santander_cc", "DEB. CUSTAS CARTORARIAS COBRA NCA 000000", "debito", "tarifa", "tarifa"),
@@ -120,16 +120,16 @@ def _lancamento(cadastro, conta, historico, operacao):
     ("bb_cc", "Cobrança", "credito", "fora_do_escopo", "fora_do_escopo"),
     ("itau_caucao", "BOLETO RECEBIDO 09/09L", "credito", "fora_do_escopo", "fora_do_escopo"),
     # Respostas da cliente (05/10/2026)
-    ("safra_cc", "PACOTE PJ SIMPLES 5802757", "debito", "tarifa", "tarifa"),
+    ("safra_cc", "PACOTE PJ SIMPLES 6913867", "debito", "tarifa", "tarifa"),
     ("bradesco_cc", "TARIFA BANCARIA TRANSF PGTO PIX 30926", "debito", "tarifa", "tarifa"),
     ("itau_cc", "KG 3361823", "debito", "acao_manual", "kg_contas_a_pagar"),
-    ("itau_cc", "DEV PAG BOL JADIMO TRANSPORTES RODOVIARI", "credito", "fora_do_escopo", "fora_do_escopo"),
+    ("itau_cc", "DEV PAG BOL TRANSPORTADORA EXEMPLO RODOVI", "credito", "fora_do_escopo", "fora_do_escopo"),
     # Daycoval: caução -> CC ("TRANSF.MESMA TITULARIDADE" nos dois extratos)
     ("daycoval_caucao", "TRANSF.MESMA TITULARIDADE", "debito", "transferencia", "liberacao_caucao"),
     ("daycoval_cc", "TRANSF.MESMA TITULARIDADE", "credito", "contrapartida", "contrapartida_liberacao"),
     ("daycoval_cc", "TARIFA DE MANUTENCAO DE C/C", "debito", "tarifa", "tarifa"),
     # Não reconhecido: vira pendência
-    ("daycoval_cc", "AMORT. DE CONTRATO 99EJDSR", "debito", "acao_manual", "amortizacao_contrato"),
+    ("daycoval_cc", "AMORT. DE CONTRATO 00ABCDE", "debito", "acao_manual", "amortizacao_contrato"),
 ])
 def test_classificacao(cadastro, conta, historico, operacao, categoria, regra):
     resultado = classificar(_lancamento(cadastro, conta, historico, operacao), cadastro.regras)

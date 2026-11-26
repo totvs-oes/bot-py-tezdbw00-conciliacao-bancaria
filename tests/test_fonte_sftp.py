@@ -18,8 +18,8 @@ SERVIDOR = {
     ".": (["2026 AEROFLEX"], []),
     "2026 AEROFLEX": (["08 - AGOSTO", "03 - MARCO"], []),
     "2026 AEROFLEX/08 - AGOSTO": (["11-08", "12-08"], []),
-    "2026 AEROFLEX/08 - AGOSTO/12-08": ([], ["ITAU 6896-9 12-08.pdf", "SAFRA 580275-7 12-08.pdf"]),
-    "2026 AEROFLEX/08 - AGOSTO/11-08": ([], ["ITAU 6896-9 11-08.pdf", "SAFRA 580275-7 11-08.pdf ATUALIZADO.pdf"]),
+    "2026 AEROFLEX/08 - AGOSTO/12-08": ([], ["ITAU 7907-9 12-08.pdf", "SAFRA 691386-7 12-08.pdf"]),
+    "2026 AEROFLEX/08 - AGOSTO/11-08": ([], ["ITAU 7907-9 11-08.pdf", "SAFRA 691386-7 11-08.pdf ATUALIZADO.pdf"]),
     "2026 AEROFLEX/03 - MARCO": (["05-03"], []),
     "2026 AEROFLEX/03 - MARCO/05-03": ([], []),
 }
@@ -82,8 +82,8 @@ def test_atualizado_substitui_original_no_sftp(cadastro, fonte):
     pasta_mov = pasta_do_dia(RAIZ, date(2026, 8, 11), fonte)
     arquivos = listar_extratos(pasta_dia, pasta_mov, cadastro, fonte)
     assert [a.as_posix() for a in arquivos] == [
-        "2026 AEROFLEX/08 - AGOSTO/12-08/ITAU 6896-9 12-08.pdf",
-        "2026 AEROFLEX/08 - AGOSTO/11-08/SAFRA 580275-7 11-08.pdf ATUALIZADO.pdf",
+        "2026 AEROFLEX/08 - AGOSTO/12-08/ITAU 7907-9 12-08.pdf",
+        "2026 AEROFLEX/08 - AGOSTO/11-08/SAFRA 691386-7 11-08.pdf ATUALIZADO.pdf",
     ]
 
 
@@ -96,10 +96,10 @@ def test_cada_pasta_e_listada_uma_vez(cadastro, fonte, chamadas):
 
 
 def test_transcrever_sftp_envia_caminho_relativo(chamadas):
-    arquivos = [PurePosixPath("2026 AEROFLEX/08 - AGOSTO/12-08/ITAU 6896-9 12-08.pdf")]
+    arquivos = [PurePosixPath("2026 AEROFLEX/08 - AGOSTO/12-08/ITAU 7907-9 12-08.pdf")]
     resposta = transcrever_sftp(arquivos, URL, "tk", transporte=api_simulada(chamadas))
-    assert resposta == {"banco_0341": [{"arquivo": "ITAU 6896-9 12-08.pdf", "metodo": "layout Itaú"}]}
-    assert json.loads(chamadas[0][3]) == {"arquivos": ["2026 AEROFLEX/08 - AGOSTO/12-08/ITAU 6896-9 12-08.pdf"]}
+    assert resposta == {"banco_0341": [{"arquivo": "ITAU 7907-9 12-08.pdf", "metodo": "layout Itaú"}]}
+    assert json.loads(chamadas[0][3]) == {"arquivos": ["2026 AEROFLEX/08 - AGOSTO/12-08/ITAU 7907-9 12-08.pdf"]}
 
 
 def test_falha_do_sftp_e_erro_tecnico(chamadas):

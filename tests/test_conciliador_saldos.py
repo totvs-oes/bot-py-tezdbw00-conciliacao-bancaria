@@ -10,7 +10,7 @@ from conciliacao.protheus.conciliador import (conferir_conciliado, observacao_li
                                               saldos_do_modal)
 
 # Texto do modal em produção (Daycoval, 13/10/2026): histórico não conciliado nesta rotina (conciliado ≠ bancário)
-MODAL_PRODUCAO = ("Saldos bancários Conta: 707 - 0001 - 1500926 Quantidade Reais (R$) Saldo anterior (Bancário) 969,31 "
+MODAL_PRODUCAO = ("Saldos bancários Conta: 707 - 0001 - 2611037 Quantidade Reais (R$) Saldo anterior (Bancário) 969,31 "
                   "Saldo anterior (Conciliado) -118.226,87 Total de entradas 0 0,00 Total de saídas 0 0,00 "
                   "Saldo atual (Bancário) 969,31 Saldo atual (Conciliado) -118.226,87 Fechar")
 

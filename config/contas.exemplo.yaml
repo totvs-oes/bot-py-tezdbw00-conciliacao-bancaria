@@ -1,0 +1,89 @@
+# MODELO com números SINTÉTICOS (usado pelos testes). As contas reais da cliente ficam em config/contas.yaml, fora do
+# git (.gitignore): copie este arquivo para contas.yaml e preencha com o Cadastro de Bancos (SA6) do Protheus, ou aponte
+# a variável CONTAS_YAML para o arquivo real. Mesma estrutura nos dois repositórios (robô e API de leitura).
+#
+#
+# chave:    identificador interno (usado nas regras e no registro)
+# arquivo:  regex aplicada ao nome do PDF (maiúsculo, sem acento, espaços simples).
+#           Sem "arquivo" = conta que não tem extrato próprio (aplicação, caução central...).
+# conciliar: false para contas sem extrato ou que não passam pela Rotina 5.
+#
+# ⚠ Agência/conta precisam bater EXATAMENTE com o cadastro do Protheus — confirmar na lupa na calibração.
+
+bancos:
+  "001": {nome: BANCO DO BRASIL, sigla: BB, arquivo_tarifas: '^(EXTRATO DE )?TARIFAS (BB|BANCO DO BRASIL)\b'}
+  "033": {nome: SANTANDER, sigla: SANT, arquivo_tarifas: '^(EXTRATO DE )?TARIFAS SANTANDER\b'}
+  "104": {nome: CAIXA ECONOMICA, sigla: CEF, arquivo_tarifas: '^(EXTRATO DE )?TARIFAS (CAIXA|CEF)\b'}
+  "237": {nome: BRADESCO, sigla: BRAD, arquivo_tarifas: '^(EXTRATO DE )?TARIFAS BRADESCO\b'}
+  "246": {nome: ABC, sigla: ABC, arquivo_tarifas: '^(EXTRATO DE )?TARIFAS ABC\b'}
+  "341": {nome: ITAU, sigla: ITAU, arquivo_tarifas: '^(EXTRATO DE )?TARIFAS ITAU\b'}
+  "422": {nome: SAFRA, sigla: SAFRA, arquivo_tarifas: '^(EXTRATO DE )?TARIFAS SAFRA\b'}
+  "707": {nome: DAYCOVAL, sigla: DAYC, arquivo_tarifas: '^(EXTRATO DE )?TARIFAS DAYCOVAL\b'}
+  "634": {nome: TRIBANCO, sigla: TRIB, arquivo_tarifas: '^(EXTRATO DE )?TARIFAS TRIBANCO\b'}
+
+contas:
+  # --- Banco do Brasil
+  # Nome do arquivo varia: "52300-4", "523004", "52300.4" (14-09)
+  - {chave: bb_cc,        banco: "001", agencia: "2515",  numero: "52300",      tipo: corrente,  arquivo: '^BANCO DO BRASIL 52300[-.]?4\b'}
+  # "BANCO DO BRASIL APLIC.pdf" (desde 11-09): extrato do fundo RF LP Empresa, só informativo -> não concilia
+  - {chave: bb_aplic,     banco: "001", agencia: "2515",  numero: "9999999999", tipo: aplicacao, conciliar: false, arquivo: '^BANCO DO BRASIL APLIC\b'}
+
+  # --- Bradesco
+  - {chave: bradesco_cc,     banco: "237", agencia: "07450", numero: "0000061753", tipo: corrente, arquivo: '^BRADESCO 0*61753-?0\b'}
+  - {chave: bradesco_caucao, banco: "237", agencia: "7450",  numero: "4280",       tipo: caucao,   arquivo: '^BRADESCO 0*4280-?8\b'}
+  - {chave: bradesco_trianon, banco: "237", agencia: "0906", numero: "251520",     tipo: auxiliar}
+  # Agência 7450 (sem o zero), como no Protheus: "BANCO BRADESCO - APLICACAO" (cliente, 09/10/2026). Com 07450 o
+  # Protheus recusava as transferências com FA100BCO (ocorrência 0004 do MIT045).
+  - {chave: bradesco_aplic,  banco: "237", agencia: "7450",  numero: "9999999999", tipo: aplicacao}
+
+  # --- Santander
+  - {chave: santander_cc,             banco: "033", agencia: "05307", numero: "0024112953", tipo: corrente, arquivo: '^SANTANDER 0*24112953-?0\b'}
+  # Caução central 38111181-8: FORA da automação (cliente, 21/10/2026) — não é conciliada. O arquivo
+  # "SANTANDER 381111818 DD-MM.pdf" continua reconhecido só para não virar pendência se for salvo na pasta;
+  # os créditos dele são informativos (regra cobranca_caucao_central_santander).
+  - {chave: santander_caucao_central, banco: "033", agencia: "5307",  numero: "38111181",   tipo: caucao, arquivo: '^SANTANDER 0*38111181-?8\b',
+     conciliar: false}
+  - {chave: santander_caucao_371,     banco: "033", agencia: "5307",  numero: "38111371",   tipo: caucao, arquivo: '^SANTANDER 38111371-?\d\b'}
+  - {chave: santander_caucao_376,     banco: "033", agencia: "5307",  numero: "38111376",   tipo: caucao, arquivo: '^SANTANDER 38111376-?\d\b'}
+  - {chave: santander_caucao_432,     banco: "033", agencia: "5307",  numero: "38111432",   tipo: caucao, arquivo: '^SANTANDER 38111432-?\d\b'}
+  - {chave: santander_aplic,          banco: "033", agencia: "4842",  numero: "9999999999", tipo: aplicacao}
+
+  # --- ABC
+  - {chave: abc_cc,     banco: "246", agencia: "0001", numero: "007710456",  tipo: corrente, arquivo: '^ABC 0*7710456-?9\b'}
+  - {chave: abc_caucao, banco: "246", agencia: "0001", numero: "007710457",  tipo: caucao,   arquivo: '^ABC 0*7710457-?3\b'}
+  - {chave: abc_cambio, banco: "246", agencia: "0001", numero: "9999999",    tipo: cambio}
+  - {chave: abc_aplic,  banco: "246", agencia: "0001", numero: "9999999999", tipo: aplicacao}
+
+  # --- Safra
+  # O extrato do Safra não tem coluna de saldo (sem conferência). Cliente, 14/10/2026: a vinculada fica SEMPRE zerada
+  # e o saldo da C/C é a linha "SALDO CONTA CORRENTE" do dia (sem a aplicação automática).
+  - {chave: safra_cc,        banco: "422", agencia: "04911", numero: "691386",     tipo: corrente,  arquivo: '^SAFRA 0*691386-?7\b',
+     saldo_conciliacao: '^SALDO CONTA CORRENTE$'}
+  - {chave: safra_vinculada, banco: "422", agencia: "04911", numero: "437724",     tipo: vinculada, arquivo: '^SAFRA 0*437724-?1\b',
+     saldo_conciliacao: zero}
+  - {chave: safra_aplic,     banco: "422", agencia: "04911", numero: "9999999999", tipo: aplicacao}
+
+  # --- Itaú
+  # Cliente, 16/10/2026: a C/C concilia pelo "SALDO TOTAL DISPONÍVEL DIA" da data do movimento (conta + aplicação
+  # automática), não pelo "SALDO MOVIMENTAÇÃO CONTA" (R$ 1,00 depois da aplicação automática).
+  - {chave: itau_cc,     banco: "341", agencia: "5796", numero: "07907",      tipo: corrente, arquivo: '^ITAU 0*7907-?9\b',
+     saldo_conciliacao: '^SALDO TOTAL DISPONIVEL DIA$'}
+  - {chave: itau_caucao, banco: "341", agencia: "5796", numero: "94227",      tipo: caucao,   arquivo: '^ITAU 0*9422-?7\b'}
+  - {chave: itau_cambio, banco: "341", agencia: "5796", numero: "0000000000", tipo: cambio}
+  - {chave: itau_aplic,  banco: "341", agencia: "5796", numero: "9999999999", tipo: aplicacao}
+
+  # --- Caixa (o arquivo pode vir sem número de conta: "BANCO CAIXA 10-09.pdf", "BANCO CAIXA - 14-09.pdf")
+  - {chave: caixa_cc,        banco: "104", agencia: "5377", numero: "0006870916", tipo: corrente,  arquivo: '^(BANCO )?CAIXA( CC)?( 0*6870916-?\d+)?( -)?( \d{2}-\d{2})?\.PDF\b'}   # "CAIXA CC 15-10.pdf", "CAIXA CC.pdf" (19/10/2026)
+  # "CAIXA VINCULADA.pdf" (11-09); no PDF a conta é 5377/2303/000683956639-6 -> conferir o número no Protheus
+  - {chave: caixa_vinculada, banco: "104", agencia: "5377", numero: "68956639",   tipo: vinculada, arquivo: '^(BANCO )?CAIXA (0*68956639|VINCULADA)',
+     numeros_no_extrato: ["683956639"]}
+  - {chave: caixa_aplic,     banco: "104", agencia: "5377", numero: "9999999999", tipo: aplicacao}
+
+  # --- Daycoval: números como estão no Cadastro de Bancos do Protheus (print da cliente, 05/10/2026).
+  #   O cadastro tem também 0001/000721771 "BANCO DAYCOVAL LIMITE" (sem extrato no processo; não usada).
+  - {chave: daycoval_cc,     banco: "707", agencia: "0001", numero: "2611037",   tipo: corrente, arquivo: '^DAYCOVAL 0*2611037-?4\b'}
+  - {chave: daycoval_caucao, banco: "707", agencia: "0001", numero: "000977733", tipo: caucao,   arquivo: '^DAYCOVAL 0*977733-?0\b'}
+
+  # --- Tribanco (Banco Triângulo): extrato "TRIBANCO DD-MM.pdf" desde 11-09; no PDF a conta é 0341143-0.
+  #   Cadastro no Protheus: banco 634, agência 0001, conta 341143 (cliente, 09/10/2026).
+  - {chave: tribanco_cc, banco: "634", agencia: "0001", numero: "341143", tipo: corrente, arquivo: '^TRIBANCO\b'}

@@ -1,6 +1,7 @@
 """Configuração: variáveis de ambiente (.env) e arquivos YAML de contas e regras."""
 from __future__ import annotations
 
+import os
 import re
 from dataclasses import dataclass, field
 from datetime import date
@@ -15,6 +16,7 @@ from conciliacao.modelos import Banco, Conta, TipoConta
 
 RAIZ = Path(__file__).resolve().parent.parent
 PASTA_CONFIG = RAIZ / "config"
+ARQUIVO_EXEMPLO = "contas.exemplo.yaml"   # modelo com dados sintéticos (o real fica fora do git)
 
 
 @dataclass(frozen=True)
@@ -93,14 +95,26 @@ def _compilar(historico) -> re.Pattern:
     return re.compile(padrao)
 
 
+def arquivo_contas(pasta: Path = PASTA_CONFIG) -> Path:
+    """Contas reais da cliente: config/contas.yaml, FORA do git (o git só tem o modelo sintético contas.exemplo.yaml).
+    CONTAS_YAML (variável de ambiente) aponta outro arquivo; os testes usam o modelo."""
+    caminho = Path(os.environ["CONTAS_YAML"]) if os.environ.get("CONTAS_YAML") else pasta / "contas.yaml"
+    if not caminho.exists():
+        raise FileNotFoundError(f"{caminho} não encontrado. As contas reais da cliente não ficam no git: copie o "
+                                f"contas.yaml do servidor para {caminho} (estrutura em config/{ARQUIVO_EXEMPLO}).")
+    return caminho
+
+
 def carregar_cadastro(pasta: Path = PASTA_CONFIG) -> Cadastro:
-    with open(pasta / "contas.yaml", encoding="utf-8") as f:
+    with open(arquivo_contas(pasta), encoding="utf-8") as f:
         dados_contas = yaml.safe_load(f)
     with open(pasta / "regras.yaml", encoding="utf-8") as f:
         dados_regras = yaml.safe_load(f)
 
     bancos = {codigo: Banco(codigo=codigo, **dados) for codigo, dados in dados_contas["bancos"].items()}
-    contas = [Conta(**{**c, "tipo": TipoConta(c["tipo"])}) for c in dados_contas["contas"]]
+    contas = [Conta(**{**c, "tipo": TipoConta(c["tipo"]),
+                       "numeros_no_extrato": tuple(str(n) for n in c.get("numeros_no_extrato", ()))})
+              for c in dados_contas["contas"]]
 
     chaves = [c.chave for c in contas]
     if len(chaves) != len(set(chaves)):

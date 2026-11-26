@@ -147,7 +147,7 @@ def montar_plano(pedido: Pedido, ambiente: Ambiente, cadastro: Cadastro) -> tupl
 
 def pedido_retroativo(pedido: Pedido, ambiente: Ambiente, cadastro: Cadastro) -> Optional[Pedido]:
     """Safra retroativo (cliente, 16/10/2026): o extrato ATUALIZADO do Safra só sai no dia seguinte e a cliente o salva
-    na pasta dos extratos daquele movimento (ex.: "SAFRA 580275-7  14-10.pdf ATUALIZADO" na pasta 15-10, em 16/10).
+    na pasta dos extratos daquele movimento (ex.: "SAFRA 691386-7  14-10.pdf ATUALIZADO" na pasta 15-10, em 16/10).
     Ao rodar o movimento D, se existir ATUALIZADO do movimento anterior, devolve o pedido para reprocessá-lo: o
     ATUALIZADO substitui o extrato normal, o que já foi lançado é pulado (controle) e a conciliação das contas do
     ATUALIZADO é refeita. None = nada a reprocessar."""

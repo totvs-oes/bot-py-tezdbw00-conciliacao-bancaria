@@ -114,7 +114,7 @@ RE_DIA_MES = re.compile(r"(?<!\d)(\d{2})-(\d{2})(?!\d)")
 
 
 def dia_mes_no_nome(arquivo: str) -> Optional[tuple[int, int]]:
-    """(dia, mês) da data no nome: "SAFRA 580275-7  14-10.pdf ATUALIZADO.pdf" -> (14, 10). Sem data -> None."""
+    """(dia, mês) da data no nome: "SAFRA 691386-7  14-10.pdf ATUALIZADO.pdf" -> (14, 10). Sem data -> None."""
     datas = RE_DIA_MES.findall(nome_normalizado(arquivo))
     return (int(datas[-1][0]), int(datas[-1][1])) if datas else None
 
@@ -126,7 +126,7 @@ def _dia_mes_da_pasta(pasta: Optional[PurePath]) -> Optional[tuple[int, int]]:
 
 def atualizados_do_dia(pastas: Iterable[PurePath], dia: date, fonte: Fonte = LOCAL) -> list[PurePath]:
     """Arquivos ATUALIZADO cujo nome tem a data `dia` (Safra: liberado no dia seguinte e salvo pela cliente na pasta
-    dos extratos daquele movimento, ex.: "SAFRA 580275-7  14-10.pdf ATUALIZADO" na pasta 15-10, em 16/10/2026)."""
+    dos extratos daquele movimento, ex.: "SAFRA 691386-7  14-10.pdf ATUALIZADO" na pasta 15-10, em 16/10/2026)."""
     vistos, resultado = set(), []
     for pasta in pastas:
         for nome in fonte.pdfs(pasta):
@@ -141,9 +141,9 @@ def listar_extratos(pasta_dia: PurePath, pasta_movimento: Optional[PurePath], ca
     """PDFs a processar: os extratos normais da pasta do dia + os ATUALIZADO do movimento (Safra retroativo).
 
     O ATUALIZADO vale para o movimento da DATA DO NOME, esteja na pasta do dia ou na da data do movimento:
-    - 11-09: "SAFRA 580275-7 11-09.pdf ATUALIZADO.pdf" na pasta 11-09 só tinha o dia 11/09 (é do movimento de 11/09,
+    - 11-09: "SAFRA 691386-7 11-09.pdf ATUALIZADO.pdf" na pasta 11-09 só tinha o dia 11/09 (é do movimento de 11/09,
       não do de 10/09, que lê a pasta 11-09; tirava do dia 10 o resgate e a tarifa);
-    - 16/10/2026: "SAFRA 580275-7  14-10.pdf ATUALIZADO" na pasta 15-10 (a dos extratos do movimento de 14/10) só tem
+    - 16/10/2026: "SAFRA 691386-7  14-10.pdf ATUALIZADO" na pasta 15-10 (a dos extratos do movimento de 14/10) só tem
       o dia 14/10 (era lido como se fosse do movimento de 15/10).
     ATUALIZADO sem data no nome: só o da pasta da data do movimento (regra antiga). Um ATUALIZADO substitui o original
     da mesma conta. Pasta do dia sem nenhum extrato normal = ainda não chegou: lista vazia (o ATUALIZADO sozinho não

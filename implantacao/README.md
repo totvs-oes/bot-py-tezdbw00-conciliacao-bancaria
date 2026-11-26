@@ -10,6 +10,27 @@ C:\RPA\svc-py-tezdbw00-leitura-extratos          (API de leitura, com venv)
 
 Tudo abaixo é feito **logado como o usuário do robô** (`rpa.aeroflex`): as credenciais e as tarefas ficam no perfil dele.
 
+## 0. Contas bancárias (`config/contas.yaml`, fora do git)
+
+As contas reais da cliente não ficam no git: o repositório tem só `config/contas.exemplo.yaml` (números sintéticos).
+Cada servidor tem o seu `config/contas.yaml` (nos dois repositórios, com o mesmo conteúdo). Sem ele, o robô e a API
+param com "contas.yaml não encontrado" (código de saída 3 no robô).
+
+**Primeiro `git pull` depois dessa mudança:** o commit remove `config/contas.yaml` do git, e o pull **apaga** o arquivo
+do servidor. Guarde uma cópia antes e devolva depois, nos dois repositórios:
+
+```
+copy C:\RPA\bot-py-tezdbw00-conciliacao-bancaria\config\contas.yaml C:\RPA\contas.yaml.bak
+cd C:\RPA\bot-py-tezdbw00-conciliacao-bancaria && git pull
+copy C:\RPA\contas.yaml.bak C:\RPA\bot-py-tezdbw00-conciliacao-bancaria\config\contas.yaml
+cd C:\RPA\svc-py-tezdbw00-leitura-extratos && git pull
+copy C:\RPA\contas.yaml.bak C:\RPA\svc-py-tezdbw00-leitura-extratos\config\contas.yaml
+```
+
+Na Caixa vinculada, acrescente `numeros_no_extrato: ["<conta como vem no PDF>"]` (a API usa para achar a agência; o
+modelo mostra onde). Depois disso o `.gitignore` protege o arquivo: os próximos pulls não mexem nele. Opcional:
+`CONTAS_YAML` (variável de ambiente) aponta o arquivo em outro lugar.
+
 ## 1. Credenciais no Gerenciador de Credenciais do Windows
 
 Os valores saem do `.env` e vão para o Gerenciador de Credenciais (credencial genérica `AEROFLEX RPA/<NOME>`).

@@ -68,6 +68,9 @@ class Conta:
     # Extrato sem saldo conferível (Safra): de onde vem o saldo da conciliação. "zero" = conta que sempre fecha o dia
     # zerada; senão, regex da linha de saldo que o banco imprime (saldos_informados da API) na data do movimento.
     saldo_conciliacao: Optional[str] = None
+    # Outras formas do número da conta no campo "conta" do PDF, quando diferem do cadastro (ex.: Caixa vinculada).
+    # O robô não usa; a API de leitura usa para achar a agência do Protheus.
+    numeros_no_extrato: tuple[str, ...] = ()
 
     def __str__(self) -> str:
         return f"{self.banco}/{self.agencia}/{self.numero}"

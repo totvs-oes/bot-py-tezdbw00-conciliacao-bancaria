@@ -380,7 +380,7 @@ def _toast(tela: Tela, f: Frame, texto: str, timeout: int = 120) -> None:
 
 def _aplicar_conciliacao(tela: Tela, f: Frame, conciliacao: Conciliacao, tem_linhas: bool, soma: Decimal,
                          saldos_antes: dict) -> None:
-    """Calibrado em 02/10/2026 (caução Santander 29000376, homologação):
+    """Calibrado em 02/10/2026 (caução Santander 38111376, homologação):
 
         aba "Dados não Encontrados" -> marcar todos (checkbox do cabeçalho) -> Ações > Conciliar
         -> toast "Conciliar - Execução realizada com sucesso!" (cria o match, ainda reversível)
