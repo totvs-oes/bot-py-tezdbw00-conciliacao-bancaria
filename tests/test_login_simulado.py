@@ -106,3 +106,25 @@ def test_login_falha_com_diagnostico(ambiente, tmp_path, servidor, monkeypatch):
         with SessaoProtheus(ambiente, date(2026, 9, 9), "010101", tmp_path / "prints"):
             pass
     assert (tmp_path / "prints" / "nao_encontrado_campo_usuario.json").exists()
+
+
+def test_protheus_inacessivel_fecha_tudo_e_a_nova_sessao_funciona(ambiente, tmp_path):
+    """Com Chrome de verdade: Protheus fora (porta sem servidor) e, em seguida, a "nova tentativa" no mesmo processo.
+    Antes, o Playwright ficava aberto e a segunda sessão falhava com "Sync API inside the asyncio loop"."""
+    import socket
+    from conciliacao.protheus.sessao import ProtheusInacessivel
+
+    with socket.socket() as livre:   # porta que acabou de ficar livre: ninguém escutando
+        livre.bind(("127.0.0.1", 0))
+        porta = livre.getsockname()[1]
+    url_ok = ambiente.protheus_url
+    ambiente.protheus_url = f"http://127.0.0.1:{porta}/webapp.html"
+    with pytest.raises(ProtheusInacessivel, match=r"Protheus inacessível .*net::ERR_CONNECTION_REFUSED"):
+        _sessao(ambiente, tmp_path)
+
+    ambiente.protheus_url = url_ok
+    sessao = _sessao(ambiente, tmp_path)
+    try:
+        assert sessao.tela.page.title() == "ENTROU 09/09/2026 sp01\\robo senha:7"   # a 2ª sessão abriu
+    finally:
+        sessao.__exit__()

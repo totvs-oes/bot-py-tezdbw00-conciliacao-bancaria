@@ -14,7 +14,7 @@ from playwright.sync_api import Error as ErroPlaywright
 from conciliacao.configuracao import Ambiente, Cadastro
 from conciliacao.modelos import ItemPlano, Plano, Rendimento, Rotina, Tarifa, Transferencia, formatar_brl
 from conciliacao.protheus import conciliador, movimento_bancario
-from conciliacao.protheus.sessao import SessaoProtheus
+from conciliacao.protheus.sessao import ProtheusInacessivel, SessaoProtheus
 from conciliacao.protheus.tela import TIMEOUT_PADRAO, ErroDeTela, MensagemProtheus
 from conciliacao.registro import (CONCLUIDO, ERRO, EXECUTANDO, INCERTO, PODE_EXECUTAR, SALVANDO, Registro)
 from conciliacao.relatorio import ResultadoExecucao
@@ -80,7 +80,9 @@ class Executor:
                 self.resultado.erro_geral = None
                 break
             except FALHAS_TECNICAS as erro:
-                detalhe = f"{type(erro).__name__}: {erro}"
+                # Protheus inacessível (VPN/servidor): a mensagem já diz a causa; a SessaoProtheus fechou navegador e
+                # Playwright, então a nova tentativa abre uma sessão limpa
+                detalhe = str(erro) if isinstance(erro, ProtheusInacessivel) else f"{type(erro).__name__}: {erro}"
                 log.error("Falha técnica (tentativa %d): %s\n%s", tentativa, detalhe, traceback.format_exc())
                 self.resultado.erro_geral = f"Falha técnica após {tentativa} tentativa(s) — {detalhe}"
                 if tentativa < tentativas:

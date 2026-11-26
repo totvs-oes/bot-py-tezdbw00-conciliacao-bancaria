@@ -69,6 +69,15 @@ def padrao_aba_da_rotina(nomes: tuple[str, ...]) -> re.Pattern:
     return re.compile(rf"^\s*({alternativas})\s*($| - | \[)")
 
 
+class ProtheusInacessivel(ErroDeTela):
+    """A página do Protheus não abriu: VPN desconectada, Protheus/servidor fora do ar ou rede bloqueada."""
+
+    def __init__(self, url: str, erro: Exception):
+        causa = re.search(r"net::ERR_[A-Z_]+", str(erro))
+        detalhe = causa.group(0) if causa else str(erro).splitlines()[0][:200]
+        super().__init__(f"Protheus inacessível em {url} ({detalhe}). Verifique a VPN e se o Protheus está no ar.")
+
+
 class SessaoProtheus:
     def __init__(self, ambiente: Ambiente, data_base: date, filial: str, pasta_prints: Path,
                  pausar_se_falhar_login: bool = False, cdp_url: str = ""):
@@ -87,28 +96,34 @@ class SessaoProtheus:
         self.tela: Tela | None = None
 
     def __enter__(self) -> "SessaoProtheus":
+        """Abre o navegador e faz o login. Se falhar, fecha navegador e Playwright antes de propagar o erro: exceção
+        no __enter__ não chama o __exit__, e o Playwright aberto fazia a nova tentativa do executor (5 min depois)
+        falhar sempre com "Sync API inside the asyncio loop" em vez da causa real (VPN ou Protheus fora)."""
         self._playwright = sync_playwright().start()
-        if self.cdp_url:
-            return self._conectar_existente()
-        # Usa o navegador já instalado na máquina ("chrome" ou "msedge"): dispensa baixar o do Playwright
-        self._navegador = self._playwright.chromium.launch(channel=self.ambiente.protheus_navegador,
-                                                           headless=not self.ambiente.protheus_visivel)
-        contexto = self._navegador.new_context(
-            viewport={"width": 1600, "height": 900}, locale="pt-BR",
-            # Servidor interno com certificado autoassinado (acesso só pela VPN)
-            ignore_https_errors=self.ambiente.protheus_ignorar_certificado,
-        )
-        self.tela = Tela(contexto.new_page(), self.pasta_prints)
         try:
-            self._login()
-        except ErroDeTela:
-            if not self.pausar_se_falhar_login:
-                self.__exit__()
-                raise
-            # Modo calibração: deixa o navegador aberto com o Inspector para explorar a tela
-            log.exception("Login falhou; abrindo o Playwright Inspector para calibração")
-            self.tela.page.pause()
-        return self
+            if self.cdp_url:
+                return self._conectar_existente()
+            # Usa o navegador já instalado na máquina ("chrome" ou "msedge"): dispensa baixar o do Playwright
+            self._navegador = self._playwright.chromium.launch(channel=self.ambiente.protheus_navegador,
+                                                               headless=not self.ambiente.protheus_visivel)
+            contexto = self._navegador.new_context(
+                viewport={"width": 1600, "height": 900}, locale="pt-BR",
+                # Servidor interno com certificado autoassinado (acesso só pela VPN)
+                ignore_https_errors=self.ambiente.protheus_ignorar_certificado,
+            )
+            self.tela = Tela(contexto.new_page(), self.pasta_prints)
+            try:
+                self._login()
+            except ErroDeTela:
+                if not self.pausar_se_falhar_login:
+                    raise
+                # Modo calibração: deixa o navegador aberto com o Inspector para explorar a tela
+                log.exception("Login falhou; abrindo o Playwright Inspector para calibração")
+                self.tela.page.pause()
+            return self
+        except BaseException:
+            self.__exit__()
+            raise
 
     def _conectar_existente(self) -> "SessaoProtheus":
         """Assume a aba do Protheus de um Chrome já logado (o login foi feito por uma pessoa)."""
@@ -124,16 +139,29 @@ class SessaoProtheus:
         return self
 
     def __exit__(self, *_) -> None:
+        """Fecha navegador e Playwright. Cada passo é independente: um navegador que já caiu não pode impedir o stop do
+        Playwright (senão a próxima sessão falha com "Sync API inside the asyncio loop")."""
+        navegador, playwright = self._navegador, self._playwright
+        self._navegador = self._playwright = None
         # Conectado num Chrome de outra pessoa: só desconecta, nunca fecha o navegador dela
-        if self._navegador and not self.cdp_url:
-            self._navegador.close()
-        if self._playwright:
-            self._playwright.stop()
+        if navegador and not self.cdp_url:
+            try:
+                navegador.close()
+            except Exception:  # noqa: BLE001
+                log.warning("Navegador não fechou normalmente (já tinha caído?)", exc_info=True)
+        if playwright:
+            try:
+                playwright.stop()
+            except Exception:  # noqa: BLE001
+                log.warning("Playwright não parou normalmente", exc_info=True)
 
     def _login(self) -> None:
         tela, page = self.tela, self.tela.page
         log.info("Login no Protheus (data base %s)", self.data_base.strftime("%d/%m/%Y"))
-        page.goto(self.ambiente.protheus_url, wait_until="load", timeout=TIMEOUT_CARGA_INICIAL)
+        try:
+            page.goto(self.ambiente.protheus_url, wait_until="load", timeout=TIMEOUT_CARGA_INICIAL)
+        except PlaywrightError as erro:   # inclui o TimeoutError do Playwright
+            raise ProtheusInacessivel(self.ambiente.protheus_url, erro) from erro
         # Tela 1 (PO-UI): usuário e senha, confirma com Enter
         usuario = tela.elemento_css(s.LOGIN_USUARIO_CSS, "campo_usuario", timeout=TIMEOUT_CARGA_INICIAL)
         tela.diagnostico("01_tela_login")  # registro para calibração; barato e ajuda quando a tela muda
