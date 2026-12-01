@@ -15,13 +15,14 @@ from conciliacao.configuracao import Ambiente, Cadastro
 from conciliacao.modelos import ItemPlano, Plano, Rendimento, Rotina, Tarifa, Transferencia, formatar_brl
 from conciliacao.protheus import conciliador, movimento_bancario
 from conciliacao.protheus.sessao import ProtheusInacessivel, SessaoProtheus
-from conciliacao.protheus.tela import TIMEOUT_PADRAO, ErroDeTela, MensagemProtheus
+from conciliacao.protheus.tela import TIMEOUT_PADRAO, ConexaoInterrompida, ErroDeTela, MensagemProtheus
 from conciliacao.registro import (CONCLUIDO, ERRO, EXECUTANDO, INCERTO, PODE_EXECUTAR, SALVANDO, Registro)
 from conciliacao.relatorio import ResultadoExecucao
 
 log = logging.getLogger(__name__)
 
 ESPERA_RETENTATIVA = 5 * 60  # segundos (spec v1.2: "tentar novamente após 5 minutos")
+MAX_SESSOES = 5              # teto de sessões (login) por execução, mesmo com progresso entre as falhas
 FALHAS_TECNICAS = (ErroDeTela, ErroPlaywright, TimeoutError, ConnectionError)
 
 DIVERGENTE = "divergente"
@@ -71,7 +72,9 @@ class Executor:
             log.warning("%d item(ns) de execução anterior interrompida", interrompidos)
         self.registro.registrar_plano(self.plano)
 
-        for tentativa in range(1, tentativas + 1):
+        falhas_seguidas = 0
+        for sessao_numero in range(1, MAX_SESSOES + 1):
+            feitos_antes = self._progresso()
             try:
                 with SessaoProtheus(self.ambiente, self.plano.data_movimento, self.cadastro.constantes["filial"],
                                     self.pasta_prints, cdp_url=self.ambiente.protheus_cdp_url) as sessao:
@@ -80,17 +83,28 @@ class Executor:
                 self.resultado.erro_geral = None
                 break
             except FALHAS_TECNICAS as erro:
-                # Protheus inacessível (VPN/servidor): a mensagem já diz a causa; a SessaoProtheus fechou navegador e
-                # Playwright, então a nova tentativa abre uma sessão limpa
-                detalhe = str(erro) if isinstance(erro, ProtheusInacessivel) else f"{type(erro).__name__}: {erro}"
-                log.error("Falha técnica (tentativa %d): %s\n%s", tentativa, detalhe, traceback.format_exc())
-                self.resultado.erro_geral = f"Falha técnica após {tentativa} tentativa(s) — {detalhe}"
-                if tentativa < tentativas:
-                    log.info("Nova tentativa em %d minutos", ESPERA_RETENTATIVA // 60)
-                    time.sleep(ESPERA_RETENTATIVA)
+                # Protheus inacessível (VPN/servidor) ou conexão caída (ERR0032): a mensagem já diz a causa; a
+                # SessaoProtheus fechou navegador e Playwright, então a nova tentativa abre uma sessão limpa
+                detalhe = (str(erro) if isinstance(erro, (ProtheusInacessivel, ConexaoInterrompida))
+                           else f"{type(erro).__name__}: {erro}")
+                progresso = self._progresso() - feitos_antes
+                falhas_seguidas = 1 if progresso else falhas_seguidas + 1
+                log.error("Falha técnica (tentativa %d, %d item(ns) concluído(s) nela): %s\n%s",
+                          sessao_numero, progresso, detalhe, traceback.format_exc())
+                self.resultado.erro_geral = f"Falha técnica após {sessao_numero} tentativa(s) — {detalhe}"
+                if falhas_seguidas >= tentativas or sessao_numero == MAX_SESSOES:
+                    break
+                log.info("Nova tentativa em %d minutos", ESPERA_RETENTATIVA // 60)
+                time.sleep(ESPERA_RETENTATIVA)
 
         self._coletar_status()
         return self.resultado
+
+    def _progresso(self) -> int:
+        """Itens concluídos (ou ensaiados) e contas conciliadas até agora: mede se a sessão avançou."""
+        feitos = (CONCLUIDO, ENSAIADO)
+        return (sum(self.registro.status(item.chave) in feitos for item in self.plano.itens())
+                + sum(self.registro.status_conciliacao(c) == CONCILIADO for c in self.plano.conciliacoes))
 
     # ------------------------------------------------------------------
     def _executar_itens(self, sessao: SessaoProtheus) -> None:
@@ -133,6 +147,13 @@ class Executor:
                 return
             except FALHAS_TECNICAS as erro:
                 sessao.tela.print(f"erro_{item.chave}")
+                # Conexão com o Protheus caiu (ERR0032): a sessão morreu, nada mais responde (nem o Cancelar).
+                # Não insiste nela: marca o item (erro, ou incerto se já clicou em gravar) e o executor abre outra
+                if not isinstance(erro, ConexaoInterrompida) and (texto := sessao.tela.conexao_caiu()):
+                    erro = ConexaoInterrompida(texto)
+                if isinstance(erro, ConexaoInterrompida):
+                    self._falhou(item, str(erro))
+                    raise erro
                 # Falhou ANTES de gravar (preenchimento/conferência): descarta o formulário e refaz o item na hora
                 if tentativa == 1 and self.registro.status(item.chave) == EXECUTANDO and self._descartar(sessao):
                     log.warning("Falha antes de gravar (%s: %s); formulário descartado, refazendo o item",

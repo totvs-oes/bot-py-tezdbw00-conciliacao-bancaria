@@ -23,12 +23,27 @@ log = logging.getLogger(__name__)
 
 TIMEOUT_PADRAO = 30_000      # ms
 TIMEOUT_GRAVACAO = 90_000    # gravação + contabilização on-line pode demorar
-ESPERA_VALIDACAO = 500       # ms após o Tab para o AdvPL validar o campo
+ESPERA_VALIDACAO = 500       # ms após o Tab para o AdvPL validar o campo (mínimo; ver Tela.esperar_servidor)
+ESPERA_RESPOSTA_MAX = 15_000  # ms: no máximo isso esperando a resposta do servidor à validação do campo
+QUIETO_MS = 300              # ms sem quadros no websocket = servidor terminou de responder
+ESPERA_LENTA_LOG = 3         # s: validação mais demorada que isso vai para o log
+TEMPO_PARA_FOCO = 10         # s tentando pôr o foco num campo (o servidor ainda validando o anterior não deixa)
 ESPERA_FILIAIS_MS = 10_000   # quanto esperar o diálogo "Filiais" aparecer (produção: sempre aparece)
 
 # Para cada rótulo AdvPL visível com o texto pedido (em ordem de leitura), o id do campo logo abaixo dele.
 # O input fica no shadow DOM do wa-text-input: document.activeElement é o host, não o input
 _JS_TEM_FOCO = "e => e.matches(':focus') || e.getRootNode().activeElement === e"
+
+_JS_CONEXAO_CAIU = r"""() => {
+  const padrao = /ERR0032|Falha na comunica[cç][aã]o|Reconectando\.\.\./i;
+  for (const el of document.querySelectorAll('wa-message-box, wa-dialog, div')) {
+    if (!el.checkVisibility()) continue;
+    const t = (el.innerText || '').replace(/\s+/g, ' ').trim();
+    const m = t.match(padrao);
+    if (m && t.length < 600) return t.slice(Math.max(0, m.index - 20), m.index + 200);
+  }
+  return '';
+}"""
 
 _JS_HELP_ADVPL = r"""() => {
   for (const v of document.querySelectorAll('wa-text-view')) {
@@ -108,6 +123,14 @@ class ErroDeTela(Exception):
     """Falha técnica ao interagir com a tela (elemento não encontrado, timeout...)."""
 
 
+class ConexaoInterrompida(ErroDeTela):
+    """O WebApp perdeu a conexão com o servidor do Protheus (ERR0032): a sessão morreu, só um login novo resolve."""
+
+    def __init__(self, texto: str):
+        super().__init__(f"Conexão com o Protheus caiu ({texto.strip()[:200]}). A sessão foi descartada; "
+                         "se persistir, verificar o servidor do Protheus (WebApp / Application Server).")
+
+
 class MensagemProtheus(Exception):
     """O Protheus abriu um diálogo de help/erro. A mensagem vai para o relatório."""
 
@@ -122,14 +145,38 @@ class Tela:
         # Quadros enviados pelo websocket do WebApp ao servidor do Protheus: prova de que um clique chegou (ou não) ao
         # servidor. Só conta os websockets abertos depois desta Tela (login feito por ela); aba já logada via CDP = None.
         self._quadros_enviados: Optional[int] = None
+        self._ultimo_enviado = self._ultimo_recebido = 0.0   # time.monotonic() do último quadro de cada lado
         page.on("websocket", self._observar_websocket)
 
     def _observar_websocket(self, websocket) -> None:
         self._quadros_enviados = self._quadros_enviados or 0
 
-        def contar(_quadro) -> None:
+        def enviado(_quadro) -> None:
             self._quadros_enviados += 1
-        websocket.on("framesent", contar)
+            self._ultimo_enviado = time.monotonic()
+
+        def recebido(_quadro) -> None:
+            self._ultimo_recebido = time.monotonic()
+        websocket.on("framesent", enviado)
+        websocket.on("framereceived", recebido)
+
+    def esperar_servidor(self) -> None:
+        """Depois do Tab: espera o servidor do Protheus responder a validação do campo, em vez de um tempo fixo.
+        Produção, 01/12/2026 (WebApp lento): a validação do campo anterior voltava DEPOIS que o robô já tinha
+        digitado o seguinte -> o valor digitado sumia (Conta Banco vazia, Valor 0,00) e o foco ficava preso nele,
+        e o próximo campo "não recebia o foco". Pedido enviado sem resposta = espera; depois, até o tráfego parar."""
+        self.page.wait_for_timeout(ESPERA_VALIDACAO)
+        if self._quadros_enviados is None:
+            return   # sem websocket observado (aba via CDP): só a espera fixa
+        inicio = time.monotonic()
+        limite = inicio + ESPERA_RESPOSTA_MAX / 1000
+        while time.monotonic() < limite and (
+                self._ultimo_recebido < self._ultimo_enviado          # pedido ainda sem resposta
+                or time.monotonic() - max(self._ultimo_enviado, self._ultimo_recebido) < QUIETO_MS / 1000):
+            self.page.wait_for_timeout(100)
+        espera = time.monotonic() - inicio
+        if espera >= ESPERA_LENTA_LOG:
+            log.info("Protheus lento: validação do campo levou mais %.1f s", espera)
 
     def quadros_enviados(self) -> Optional[int]:
         """Quantos quadros o navegador mandou ao servidor do Protheus até agora (None: sem websocket observado)."""
@@ -283,13 +330,17 @@ class Tela:
         # O AdvPL devolve o foco ao "próximo campo" quando termina de validar o anterior; se isso chega depois
         # do nosso clique, a digitação cai no campo errado (visto 02/10/2026: Documento digitado no Num Cheque).
         # Por isso: só digita com o foco confirmado no campo, e confere que o foco não saiu durante a digitação.
-        for _ in range(5):
+        # Servidor lento ainda validando o campo anterior não deixa o foco sair dele: insiste por até TEMPO_PARA_FOCO
+        limite = time.monotonic() + TEMPO_PARA_FOCO
+        while True:
             campo.click()
             self.page.wait_for_timeout(200)
             if campo.evaluate(_JS_TEM_FOCO):
                 break
-        else:
-            raise ErroDeTela(f"Campo '{rotulo}' não recebeu o foco")
+            if time.monotonic() > limite:
+                self.verificar_conexao()
+                raise ErroDeTela(f"Campo '{rotulo}' não recebeu o foco em {TEMPO_PARA_FOCO}s")
+            self.page.wait_for_timeout(300)
         # Seleciona o conteúdo pelo próprio input: Ctrl+A vira a letra "A" em alguns campos do WebApp
         campo.evaluate("e => e.select()")
         # Digitação real (dispara as máscaras). O foco é conferido ANTES do último caractere: campo de tamanho
@@ -302,7 +353,7 @@ class Tela:
         campo.press("Tab")
         self.esperar_ocioso()
         # O AdvPL valida o campo no servidor depois do Tab; cliques nesse intervalo são ignorados
-        self.page.wait_for_timeout(ESPERA_VALIDACAO)
+        self.esperar_servidor()
         self.verificar_mensagem()
 
     def confirmar(self, texto: str, tentativas: int = 3) -> None:
@@ -508,8 +559,22 @@ class Tela:
             self.page.keyboard.press("Delete")
             self.page.wait_for_timeout(ESPERA_VALIDACAO)
 
+    def conexao_caiu(self) -> str:
+        """Texto do aviso de queda de conexão (ERR0032 / "Falha na comunicação"), ou "" se a conexão está ok."""
+        try:
+            return self.page.evaluate(_JS_CONEXAO_CAIU) or ""
+        except PlaywrightError:
+            return ""
+
+    def verificar_conexao(self) -> None:
+        if texto := self.conexao_caiu():
+            self.print("conexao_interrompida")
+            raise ConexaoInterrompida(texto)
+
     def verificar_mensagem(self) -> None:
-        """Se o Protheus abriu um diálogo de erro/help, lê o texto, tira print, fecha e levanta MensagemProtheus."""
+        """Se o Protheus abriu um diálogo de erro/help, lê o texto, tira print, fecha e levanta MensagemProtheus.
+        Queda de conexão (ERR0032) -> ConexaoInterrompida (falha técnica: nova sessão)."""
+        self.verificar_conexao()
         if texto_help := self.fechar_help():
             raise MensagemProtheus(texto_help[:500])
         dialogos = self.page.get_by_role("dialog")
