@@ -26,6 +26,7 @@ TIMEOUT_GRAVACAO = 90_000    # gravação + contabilização on-line pode demora
 ESPERA_VALIDACAO = 500       # ms após o Tab para o AdvPL validar o campo (mínimo; ver Tela.esperar_servidor)
 ESPERA_RESPOSTA_MAX = 15_000  # ms: no máximo isso esperando a resposta do servidor à validação do campo
 QUIETO_MS = 300              # ms sem quadros no websocket = servidor terminou de responder
+ESPERA_QUIETO_MAX = 1_500    # ms: depois da resposta, no máximo isso esperando o servidor parar de mandar
 ESPERA_LENTA_LOG = 3         # s: validação mais demorada que isso vai para o log
 TEMPO_PARA_FOCO = 10         # s tentando pôr o foco num campo (o servidor ainda validando o anterior não deixa)
 ESPERA_FILIAIS_MS = 10_000   # quanto esperar o diálogo "Filiais" aparecer (produção: sempre aparece)
@@ -160,20 +161,27 @@ class Tela:
         websocket.on("framesent", enviado)
         websocket.on("framereceived", recebido)
 
-    def esperar_servidor(self) -> None:
+    def esperar_servidor(self, desde: Optional[float] = None) -> None:
         """Depois do Tab: espera o servidor do Protheus responder a validação do campo, em vez de um tempo fixo.
         Produção, 01/12/2026 (WebApp lento): a validação do campo anterior voltava DEPOIS que o robô já tinha
         digitado o seguinte -> o valor digitado sumia (Conta Banco vazia, Valor 0,00) e o foco ficava preso nele,
-        e o próximo campo "não recebia o foco". Pedido enviado sem resposta = espera; depois, até o tráfego parar."""
+        e o próximo campo "não recebia o foco".
+        desde: time.monotonic() de antes do Tab. Enviou algo desde então e ainda não chegou nada = pedido sem
+        resposta: espera (até ESPERA_RESPOSTA_MAX). Chegou resposta: espera só o tráfego parar (até ESPERA_QUIETO_MAX).
+        Não compara "último enviado x último recebido": o navegador confirma cada resposta com um quadro que não tem
+        resposta, e isso fazia todo campo esperar o limite (ensaio de 01/12/2026)."""
+        desde = time.monotonic() if desde is None else desde
         self.page.wait_for_timeout(ESPERA_VALIDACAO)
         if self._quadros_enviados is None:
             return   # sem websocket observado (aba via CDP): só a espera fixa
         inicio = time.monotonic()
         limite = inicio + ESPERA_RESPOSTA_MAX / 1000
-        while time.monotonic() < limite and (
-                self._ultimo_recebido < self._ultimo_enviado          # pedido ainda sem resposta
-                or time.monotonic() - max(self._ultimo_enviado, self._ultimo_recebido) < QUIETO_MS / 1000):
-            self.page.wait_for_timeout(100)
+        while (time.monotonic() < limite and self._ultimo_enviado >= desde and self._ultimo_recebido < desde):
+            self.page.wait_for_timeout(100)   # pedido de validação ainda sem resposta
+        limite = min(limite, time.monotonic() + ESPERA_QUIETO_MAX / 1000)
+        while (time.monotonic() < limite
+               and time.monotonic() - self._ultimo_recebido < QUIETO_MS / 1000):
+            self.page.wait_for_timeout(100)   # resposta em vários quadros: até o servidor parar de mandar
         espera = time.monotonic() - inicio
         if espera >= ESPERA_LENTA_LOG:
             log.info("Protheus lento: validação do campo levou mais %.1f s", espera)
@@ -350,10 +358,11 @@ class Tela:
             caminho = self.diagnostico("foco_perdido")
             raise ErroDeTela(f"O foco saiu do campo '{rotulo}' durante a digitação. Diagnóstico: {caminho}")
         self.page.keyboard.type(valor[-1:])
+        antes_do_tab = time.monotonic()
         campo.press("Tab")
         self.esperar_ocioso()
         # O AdvPL valida o campo no servidor depois do Tab; cliques nesse intervalo são ignorados
-        self.esperar_servidor()
+        self.esperar_servidor(antes_do_tab)
         self.verificar_mensagem()
 
     def confirmar(self, texto: str, tentativas: int = 3) -> None:

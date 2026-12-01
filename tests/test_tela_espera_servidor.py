@@ -90,3 +90,17 @@ def test_sem_websocket_observado_so_a_espera_fixa(relogio, tmp_path):
     tela, pagina = _tela(relogio, tmp_path, {}, websocket=False)
     tela.esperar_servidor()
     assert relogio.agora - pagina.inicio == pytest.approx(modulo.ESPERA_VALIDACAO / 1000)
+
+
+def test_confirmacao_do_navegador_depois_da_resposta_nao_faz_esperar(relogio, tmp_path):
+    tela, pagina = _tela(relogio, tmp_path, {0.0: "enviado", 0.2: "recebido", 0.25: "enviado"})
+    tela.esperar_servidor(pagina.inicio)
+    assert relogio.agora - pagina.inicio <= 0.7
+
+
+def test_trafego_continuo_depois_da_resposta_tem_limite_curto(relogio, tmp_path):
+    roteiro = {0.0: "enviado"}
+    roteiro.update({round(0.2 * i, 1): "recebido" for i in range(1, 100)})
+    tela, pagina = _tela(relogio, tmp_path, roteiro)
+    tela.esperar_servidor(pagina.inicio)
+    assert relogio.agora - pagina.inicio < modulo.ESPERA_VALIDACAO / 1000 + modulo.ESPERA_QUIETO_MAX / 1000 + 0.2

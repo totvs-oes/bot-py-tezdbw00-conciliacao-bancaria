@@ -261,7 +261,16 @@ class SessaoProtheus:
         if botao.inner_text().strip() == esperado:
             log.info("Data base já é %s", esperado)
             return
-        botao.click()
+        
+        for tentativa in range(1, 4):
+            botao.click()
+            try:
+                tela.campo(s.DATA_BASE_CAMPO, timeout=10_000)
+                break
+            except ErroDeTela:
+                if tentativa == 3:
+                    raise
+                log.info("Diálogo da data base não abriu (tentativa %d); clicando de novo", tentativa)
         tela.preencher_data(s.DATA_BASE_CAMPO, self.data_base)
         tela.confirmar(s.DATA_BASE_CONFIRMAR)
         # O cabeçalho demora a refletir a data nova (produção, 14/10/2026: lido logo após o Confirmar ainda
