@@ -233,10 +233,17 @@ def _processar(pedido: Pedido, ambiente: Ambiente, cadastro: Cadastro) -> Result
 
     from conciliacao.executor import Executor  # só carrega Playwright quando vai usar
 
+    cliente_rest = None
+    if ambiente.lancamentos_por_rest and pedido.modo == Modo.EXECUTAR:
+        from conciliacao.protheus.rest import ClienteRest
+        cliente_rest = ClienteRest(ambiente.protheus_rest_url, ambiente.protheus_rest_usuario,
+                                   ambiente.protheus_rest_senha)
+
     resultado = Executor(plano, cadastro, ambiente, registro, pasta_saida,
                          pedido.rotinas or set(Rotina), ensaio=pedido.modo == Modo.ENSAIO,
                          limite=pedido.limite, refazer_conciliacao=pedido.refazer_conciliacao,
-                         refazer_conciliacao_contas=pedido.retroativo_contas).executar()
+                         refazer_conciliacao_contas=pedido.retroativo_contas,
+                         por_rest=ambiente.lancamentos_por_rest, cliente_rest=cliente_rest).executar()
     caminho = relatorio.salvar(plano, pasta_saida, resultado, simulado=False)
 
     dia = plano.data_movimento.strftime("%d/%m/%Y")

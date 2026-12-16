@@ -516,6 +516,11 @@ class Tela:
             ultimo = time.monotonic()
         return textos
 
+    def texto_do_aviso(self) -> Optional[str]:
+        """Texto do aviso com "Fechar" que está na tela (sem fechá-lo), ou None."""
+        achado = self._fechar_de_dialogo()
+        return " ".join(achado[0].split()) if achado else None
+
     def aviso_aberto(self) -> bool:
         return self._fechar_de_dialogo() is not None
 

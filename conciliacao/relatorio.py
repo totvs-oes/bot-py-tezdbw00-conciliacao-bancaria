@@ -18,6 +18,7 @@ class ResultadoExecucao:
     detalhes_itens: dict[str, str] = field(default_factory=dict)     # chave -> mensagem
     conciliacoes: dict[str, tuple[str, Optional[str]]] = field(default_factory=dict)  # conta -> (status, detalhe)
     erro_geral: Optional[str] = None
+    canal: Optional[str] = None   # "REST (servidor)" quando os lançamentos vão pelo REST; None = telas
 
 
 MARCA_SIMULACAO = "**Simulação (dry-run)**"   # relatório do modo planejar (servico.verificar_relatorio)
@@ -37,6 +38,8 @@ def gerar_markdown(plano: Plano, resultado: Optional[ResultadoExecucao] = None, 
     linhas = [f"# Conciliação bancária — movimento de {dia}", ""]
     if simulado:
         linhas += [f"> {MARCA_SIMULACAO}: nada foi lançado no Protheus. Documentos são provisórios.", ""]
+    if resultado.canal:
+        linhas += [f"> Lançamentos pelo {resultado.canal} do Protheus; conciliação pela tela.", ""]
     if resultado.erro_geral:
         linhas += [f"> ❌ **Execução interrompida:** {resultado.erro_geral}", ""]
 

@@ -282,7 +282,9 @@ class SessaoProtheus:
             tela.page.wait_for_timeout(500)
         if atual != esperado:
             caminho = tela.diagnostico("data_base_nao_alterada")
-            raise ErroDeTela(f"Data base não ficou {esperado}. Diagnóstico: {caminho}")
+            recusa = tela.texto_do_aviso()
+            motivo = f" Mensagem do Protheus: {recusa}" if recusa else ""
+            raise ErroDeTela(f"Data base não ficou {esperado}.{motivo} Diagnóstico: {caminho}")
         log.info("Data base alterada para %s", esperado)
 
     def abrir_rotina(self, nome: str) -> Tela:

@@ -3,6 +3,7 @@ falha técnica -> espera 5 min e tenta de novo uma vez -> se falhar, interrompe 
 """
 from __future__ import annotations
 
+import json
 import logging
 import time
 import traceback
@@ -11,9 +12,11 @@ from typing import Callable, Optional
 
 from playwright.sync_api import Error as ErroPlaywright
 
+from conciliacao import integracao
 from conciliacao.configuracao import Ambiente, Cadastro
 from conciliacao.modelos import ItemPlano, Plano, Rendimento, Rotina, Tarifa, Transferencia, formatar_brl
 from conciliacao.protheus import conciliador, movimento_bancario
+from conciliacao.protheus.rest import ClienteRest, ErroRest, SemConfirmacao
 from conciliacao.protheus.sessao import ProtheusInacessivel, SessaoProtheus
 from conciliacao.protheus.tela import TIMEOUT_PADRAO, ConexaoInterrompida, ErroDeTela, MensagemProtheus
 from conciliacao.registro import (CONCLUIDO, ERRO, EXECUTANDO, INCERTO, PODE_EXECUTAR, SALVANDO, Registro)
@@ -23,6 +26,7 @@ log = logging.getLogger(__name__)
 
 ESPERA_RETENTATIVA = 5 * 60  # segundos (spec v1.2: "tentar novamente após 5 minutos")
 MAX_SESSOES = 5              # teto de sessões (login) por execução, mesmo com progresso entre as falhas
+LOTE_REST = 10               # lançamentos por chamada: se cair no meio, só um lote fica incerto
 FALHAS_TECNICAS = (ErroDeTela, ErroPlaywright, TimeoutError, ConnectionError)
 
 DIVERGENTE = "divergente"
@@ -43,9 +47,14 @@ def _funcao(item: ItemPlano) -> Callable:
 class Executor:
     def __init__(self, plano: Plano, cadastro: Cadastro, ambiente: Ambiente, registro: Registro,
                  pasta_saida: Path, rotinas: set[Rotina], ensaio: bool = False, limite: Optional[int] = None,
-                 refazer_conciliacao: bool = False, refazer_conciliacao_contas: frozenset[str] = frozenset()):
+                 refazer_conciliacao: bool = False, refazer_conciliacao_contas: frozenset[str] = frozenset(),
+                 por_rest: bool = False, cliente_rest: Optional[ClienteRest] = None):
         """ensaio: percorre as telas preenchendo e conferindo tudo, mas CANCELA em vez de gravar; o registro
-        não é alterado. limite: no máximo N lançamentos (útil para homologar aos poucos)."""
+        não é alterado. limite: no máximo N lançamentos (útil para homologar aos poucos).
+        por_rest: lança pelo REST do Protheus antes de abrir a tela, que fica só para a conciliação (cliente_rest é
+        obrigatório fora do ensaio; o ensaio não chama o REST, só grava em arquivo o que enviaria)."""
+        if por_rest and not ensaio and cliente_rest is None:
+            raise ValueError("Lançamento por REST sem o cliente do REST")
         self.plano = plano
         self.cadastro = cadastro
         self.ambiente = ambiente
@@ -54,6 +63,9 @@ class Executor:
         self.rotinas = rotinas
         self.ensaio = ensaio
         self.limite = limite
+        self.por_rest = por_rest
+        self.cliente_rest = cliente_rest
+        self.pasta_saida = pasta_saida
         # Conta já conciliada no controle é pulada; com refazer_conciliacao, concilia de novo o que ainda estiver em
         # "Dados não Encontrados" (15/10/2026: usuário sem acesso a todas as filiais não via parte dos lançamentos)
         self.refazer_conciliacao = refazer_conciliacao
@@ -72,13 +84,21 @@ class Executor:
             log.warning("%d item(ns) de execução anterior interrompida", interrompidos)
         self.registro.registrar_plano(self.plano)
 
+        if self.por_rest:
+            self.resultado.canal = f"REST ({self.cliente_rest.servidor})" if self.cliente_rest else "REST"
+            # Só abre a tela com o REST terminado: conciliar no meio dos lançamentos compararia saldo incompleto
+            if not self._lancar_por_rest() or Rotina.CONCILIACAO not in self.rotinas:
+                self._coletar_status()
+                return self.resultado
+
         falhas_seguidas = 0
         for sessao_numero in range(1, MAX_SESSOES + 1):
             feitos_antes = self._progresso()
             try:
                 with SessaoProtheus(self.ambiente, self.plano.data_movimento, self.cadastro.constantes["filial"],
                                     self.pasta_prints, cdp_url=self.ambiente.protheus_cdp_url) as sessao:
-                    self._executar_itens(sessao)
+                    if not self.por_rest:
+                        self._executar_itens(sessao)
                     self._executar_conciliacoes(sessao)
                 self.resultado.erro_geral = None
                 break
@@ -107,6 +127,63 @@ class Executor:
                 + sum(self.registro.status_conciliacao(c) == CONCILIADO for c in self.plano.conciliacoes))
 
     # ------------------------------------------------------------------
+    def _lancar_por_rest(self) -> bool:
+        """Envia ao REST, em lotes, o que ainda pode ser lançado. False = falha técnica que interrompe o dia."""
+        fila = [i for i in self.plano.itens()
+                if i.rotina in self.rotinas and self.registro.status(i.chave) in PODE_EXECUTAR][:self.limite]
+        if self.ensaio:
+            self._ensaiar_rest(fila)
+            return True
+        total, falhas, falhas_seguidas = len(fila), 0, 0
+        while fila:
+            lote = fila[:LOTE_REST]
+            for item in lote:
+                self.registro.marcar(item.chave, SALVANDO)   # se o robô cair agora, viram incertos, nunca reenviados
+            try:
+                respostas = self.cliente_rest.incluir(self._pedido_rest(lote))
+            except ErroRest as erro:
+                incerto = isinstance(erro, SemConfirmacao)
+                for item in lote:
+                    self.registro.marcar(item.chave, INCERTO if incerto else ERRO, str(erro))
+                if incerto:
+                    del fila[:LOTE_REST]
+                falhas, falhas_seguidas = falhas + 1, falhas_seguidas + 1
+                log.error("Falha no envio ao REST (%d de %d enviados): %s", total - len(fila), total, erro)
+                self.resultado.erro_geral = f"Falha no envio dos lançamentos ao REST — {erro}"
+                if falhas_seguidas >= 2 or falhas >= MAX_SESSOES:
+                    return False
+                if fila:
+                    log.info("Nova tentativa em %d minutos", ESPERA_RETENTATIVA // 60)
+                    time.sleep(ESPERA_RETENTATIVA)
+                continue
+            falhas_seguidas = 0
+            for item in lote:
+                self._registrar_resposta(item, *respostas.get(item.chave, ("", "")))
+            del fila[:LOTE_REST]
+            log.info("REST: %d de %d lançamentos enviados", total - len(fila), total)
+        self.resultado.erro_geral = None
+        return True
+
+    def _pedido_rest(self, itens: list[ItemPlano]) -> dict:
+        return integracao.pedido(self.plano.data_movimento,
+                                 [integracao.lancamento(i, self.cadastro.constantes) for i in itens])
+
+    def _registrar_resposta(self, item: ItemPlano, status: str, mensagem: str) -> None:
+        if status == "sucesso":
+            self.registro.marcar(item.chave, CONCLUIDO)
+        elif status == "erro":   # o REST garante que não incluiu
+            self._falhou(item, f"Protheus recusou: {mensagem}", recusado=True)
+        else:                    # sem resposta para a chave ou status novo (ex.: "ignorado"): conferir no Protheus
+            self._falhou(item, f"REST não confirmou o lançamento (status '{status or 'ausente'}'). {mensagem}".strip())
+
+    def _ensaiar_rest(self, itens: list[ItemPlano]) -> None:
+        arquivo = self.pasta_saida / "rest_ensaio.json"
+        arquivo.parent.mkdir(parents=True, exist_ok=True)
+        arquivo.write_text(json.dumps(self._pedido_rest(itens), ensure_ascii=False, indent=1), encoding="utf-8")
+        for item in itens:
+            self.registro.marcar(item.chave, ENSAIADO)
+        log.info("[ENSAIO] %d lançamento(s) iriam para o REST; nada enviado -> %s", len(itens), arquivo)
+
     def _executar_itens(self, sessao: SessaoProtheus) -> None:
         feitos = 0
         for item in self.plano.itens():

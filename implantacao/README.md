@@ -81,6 +81,27 @@ Os caminhos das ações são `C:\RPA\...`: ajuste na aba Ações se as pastas fo
   corrigiu. Não duplica nada (controle de idempotência) e não reconcilia contas já conciliadas. Para mudar o
   horário: propriedades da tarefa > Disparadores.
 
+### Lançamentos pelo REST do Protheus
+
+Com `LANCAMENTOS_POR=rest`, a mesma tarefa do robô faz tudo em sequência: lê os extratos, envia tarifas, rendimentos e
+transferências ao REST (lotes de 10), espera as respostas, concilia pela tela e manda o e-mail. Para ligar:
+
+```
+.venv\Scripts\python -m conciliacao.credenciais definir PROTHEUS_REST_URL       # endereço completo, até /movimento-bancario
+.venv\Scripts\python -m conciliacao.credenciais definir PROTHEUS_REST_USUARIO
+.venv\Scripts\python -m conciliacao.credenciais definir PROTHEUS_REST_SENHA
+.venv\Scripts\python -m conciliacao.credenciais definir LANCAMENTOS_POR         # rest
+```
+
+- **O fonte do Protheus não pode ter agendamento próprio**: ele e o robô lançariam o mesmo dia em dobro.
+- O REST não recusa repetido; quem evita a duplicidade é o controle do robô (`saida\controle.sqlite`). Não apague esse
+  arquivo, e use outra `PASTA_SAIDA` ao testar na homologação.
+- Recusado pelo Protheus: fica `erro` e é reenviado na próxima execução. Sem resposta: fica `incerto`, nunca é
+  reenviado, e alguém confere no Protheus. Nos dois casos as contas do lançamento não são conciliadas.
+- REST fora do ar: tenta de novo em 5 minutos; se falhar outra vez, para antes da conciliação e avisa TI + operação.
+- `executar --ensaio` não chama o REST: grava o que enviaria em `saida\<data>\rest_ensaio.json` e só lê os saldos.
+- Voltar para as telas: `LANCAMENTOS_POR=robo`. O controle é o mesmo, então nada é lançado de novo.
+
 ### Falhas e alertas
 
 | Código de saída (aba Histórico, "Resultado da última execução") | Significado | E-mail |

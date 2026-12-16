@@ -80,6 +80,15 @@ class Ambiente:
     email_ti: list[str] = field(default_factory=list)
     # "local": PDFs em PASTA_EXTRATOS | "sftp": a API de extratos busca no servidor do cliente
     fonte_extratos: str = "local"
+    # Como o robô lança: "robo" = pelas telas | "rest" = pelo REST do Protheus. A conciliação é sempre pela tela
+    lancamentos_por: str = "robo"
+    protheus_rest_url: str = ""
+    protheus_rest_usuario: str = ""
+    protheus_rest_senha: str = field(default="", repr=False)
+
+    @property
+    def lancamentos_por_rest(self) -> bool:
+        return self.lancamentos_por == "rest"
 
 
 def _tupla(valor) -> Optional[tuple[str, ...]]:
@@ -155,6 +164,7 @@ def _lista(valor: str) -> list[str]:
 
 
 FONTES_EXTRATOS = ("local", "sftp")
+LANCAMENTOS_POR = ("robo", "rest")
 
 
 def carregar_ambiente() -> Ambiente:
@@ -163,7 +173,14 @@ def carregar_ambiente() -> Ambiente:
     fonte_extratos = env("FONTE_EXTRATOS", "local").strip().lower()
     if fonte_extratos not in FONTES_EXTRATOS:
         raise ValueError(f"FONTE_EXTRATOS inválida: '{fonte_extratos}'. Use: {', '.join(FONTES_EXTRATOS)}")
+    lancamentos_por = (env("LANCAMENTOS_POR") or "robo").strip().lower()
+    if lancamentos_por not in LANCAMENTOS_POR:
+        raise ValueError(f"LANCAMENTOS_POR inválido: '{lancamentos_por}'. Use: {', '.join(LANCAMENTOS_POR)}")
     return Ambiente(
+        lancamentos_por=lancamentos_por,
+        protheus_rest_url=env("PROTHEUS_REST_URL").strip(),
+        protheus_rest_usuario=env("PROTHEUS_REST_USUARIO"),
+        protheus_rest_senha=env("PROTHEUS_REST_SENHA"),
         fonte_extratos=fonte_extratos,
         pasta_extratos=Path(env("PASTA_EXTRATOS", r"Z:\A PAGAR\AEROFLEX")),
         api_url=env("API_EXTRATOS_URL", "http://localhost:5000/extratos"),
