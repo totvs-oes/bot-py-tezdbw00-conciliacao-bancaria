@@ -35,6 +35,7 @@ class Regra:
     natureza: Optional[str] = None   # (tarifa) natureza própria; sem ela vale constantes.natureza_tarifa
     motivo: Optional[str] = None   # (acao_manual) texto da pendência
     acao: Optional[str] = None
+    a_partir_de: Optional[date] = None   # só vale para lançamentos desta data em diante
 
 
 @dataclass
@@ -99,6 +100,13 @@ def _tupla(valor) -> Optional[tuple[str, ...]]:
     return (str(valor),)
 
 
+def _data_da_regra(regra: dict) -> Optional[date]:
+    valor = regra.get("a_partir_de")
+    if valor is not None and type(valor) is not date:
+        raise ValueError(f"Regra '{regra['nome']}': a_partir_de precisa ser uma data AAAA-MM-DD, sem aspas")
+    return valor
+
+
 def _compilar(historico) -> re.Pattern:
     padrao = "|".join(f"(?:{p})" for p in historico) if isinstance(historico, list) else historico
     return re.compile(padrao)
@@ -145,6 +153,7 @@ def carregar_cadastro(pasta: Path = PASTA_CONFIG) -> Cadastro:
             natureza=str(r["natureza"]) if r.get("natureza") else None,
             motivo=r.get("motivo"),
             acao=r.get("acao"),
+            a_partir_de=_data_da_regra(r),
         )
         for r in dados_regras["regras"]
     ]

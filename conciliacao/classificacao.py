@@ -7,6 +7,8 @@ from conciliacao.texto import normalizar
 
 
 def _casa(regra: Regra, lancamento: LancamentoExtrato, historico: str) -> bool:
+    if regra.a_partir_de and lancamento.data < regra.a_partir_de:
+        return False
     if regra.operacao and regra.operacao != lancamento.operacao:
         return False
     if regra.tipos_conta and lancamento.conta.tipo.value not in regra.tipos_conta:

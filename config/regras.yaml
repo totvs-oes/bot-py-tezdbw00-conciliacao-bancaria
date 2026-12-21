@@ -18,6 +18,9 @@
 #   origem_conta  (consolidacao) chave da conta de origem
 #   motivo/acao   (acao_manual) textos da pendência no relatório
 #   natureza      (tarifa) natureza própria no Protheus; sem ela vale constantes.natureza_tarifa
+#   a_partir_de   AAAA-MM-DD (opcional): a regra só vale para lançamentos desta data em diante. Use em regra nova que
+#                 lança algo que a equipe vinha lançando à mão: reprocessar um dia antigo (Safra ATUALIZADO, conta
+#                 pendente) duplicaria o que já está no Protheus. Antes da data = como se a regra não existisse.
 #   historico_protheus  modelo do histórico gravado no Protheus (máx. 40 caracteres)
 #                       {so}/{sd} = sigla do banco origem/destino, {to}/{td} = tipo abreviado
 
@@ -167,6 +170,44 @@ regras:
     destino_tipo: aplicacao
     historico_protheus: "TRANSF {so} CC P/ {sd} APLIC"
 
+  # --- Cliente, 21/12/2026: ABC caução "APLICACAO" / "RESG.APLICACAO" (este também na C/C) e Bradesco Invest Fácil
+  # ("APLIC.AUTOM.INVESTFACIL*", "APLIC.INVEST FACIL", "RESG.AUTOM.INVEST FACIL*") <-> conta aplicação do banco.
+  # "RESGATE INVEST FACIL" já é resgate_aplicacao. "RENTAB.INVEST FACILCRED" não foi citado: continua pendência.
+  - nome: aplicacao_abc_caucao
+    categoria: transferencia
+    contas: [abc_caucao]
+    operacao: debito
+    historico: '^APLICACAO\b'
+    destino_tipo: aplicacao
+    a_partir_de: 2026-12-21
+
+  - nome: resgate_aplicacao_abc
+    categoria: transferencia
+    contas: [abc_cc, abc_caucao]
+    operacao: credito
+    historico: '^RESG\.? ?APLICACAO\b'
+    origem_tipo: aplicacao
+    historico_protheus: "TRANSF {so} RESGATE APLIC P/ {sd} {td}"
+    a_partir_de: 2026-12-21
+
+  - nome: aplicacao_invest_facil
+    categoria: transferencia
+    contas: [bradesco_cc]
+    operacao: debito
+    historico: '^APLIC\.? ?(AUTOM\.? ?)?INVEST ?FACIL\b'
+    destino_tipo: aplicacao
+    historico_protheus: "TRANSF {so} CC P/ {sd} APLIC"
+    a_partir_de: 2026-12-21
+
+  - nome: resgate_invest_facil
+    categoria: transferencia
+    contas: [bradesco_cc]
+    operacao: credito
+    historico: '^RESG\.? ?(AUTOM\.? ?)?INVEST ?FACIL\b'
+    origem_tipo: aplicacao
+    historico_protheus: "TRANSF {so} RESGATE APLIC P/ {sd} CC"
+    a_partir_de: 2026-12-21
+
   # --- Rendimento (sempre crédito em conta corrente)
   - nome: rendimento
     categoria: rendimento
@@ -205,6 +246,14 @@ regras:
     bancos: ["001"]
     historico: '\bTAR(IFA)?\b.*\b(ORPAG|CAMBIO|EXTERIOR)\b'
     natureza: "2001054"
+
+  # --- ABC: "DESPESA REGISTRO RECEBIVEIS" passou a vir como "VALIDACAO RECEBIVEIS" (cliente, 21/12/2026)
+  - nome: tarifa_validacao_recebiveis
+    categoria: tarifa
+    bancos: ["246"]
+    operacao: debito
+    historico: '\bVALIDACAO (DE )?RECEBIVEIS\b'
+    a_partir_de: 2026-12-21
 
   # --- Tarifas individuais
   - nome: tarifa
