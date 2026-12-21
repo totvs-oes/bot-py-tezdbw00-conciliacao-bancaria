@@ -14,6 +14,7 @@ ANTES = date(2026, 12, 18)
 
 TRANSFERENCIAS = [   # conta do extrato, histórico, operação, origem, destino, histórico no Protheus
     ("abc_caucao", "APLICACAO", "debito", "abc_caucao", "abc_aplic", "TRANSF ABC CAU P/ ABC APLIC"),
+    ("caixa_vinculada", "AP CDB 95 000001", "debito", "caixa_vinculada", "caixa_aplic", "TRANSF CEF VINC P/ CEF APLIC"),
     ("abc_caucao", "RESG.APLICACAO", "credito", "abc_aplic", "abc_caucao", "TRANSF ABC RESGATE APLIC P/ ABC CAU"),
     ("abc_cc", "RESG.APLICACAO", "credito", "abc_aplic", "abc_cc", "TRANSF ABC RESGATE APLIC P/ ABC C/C"),
     ("bradesco_cc", "APLIC.AUTOM.INVESTFACIL* 181226", "debito", "bradesco_cc", "bradesco_aplic",
@@ -62,9 +63,17 @@ def test_validacao_de_recebiveis_e_tarifa(cadastro, historico):
                        cadastro.regras).categoria.value == "tarifa"
 
 
-def test_rentabilidade_do_invest_facil_continua_pendencia(cadastro):
-    lancamento = _lancamento(cadastro, "bradesco_cc", "RENTAB.INVEST FACILCRED* 181226", "credito", INICIO)
-    assert classificar(lancamento, cadastro.regras).categoria.value == "nao_reconhecido"
+@pytest.mark.parametrize("conta, historico, operacao, regra", [
+    ("bradesco_cc", "RENTAB.INVEST FACILCRED* 181226", "credito", "rentabilidade_invest_facil"),   # nunca rendimento
+    ("safra_cc", "DEBITO DE CAMBIO LIQUIDACAO DO CONTR 123456789 1234567", "debito", "cambio_safra"),
+    ("safra_cc", "DEBITO DE CAMBIO IR SOBRE CONTRATO N 123456789 1234567", "debito", "cambio_safra"),
+    ("santander_cc", "PREST. EMPREST/FINANC. C/ GARA NTIA PARC 001/010 123456", "debito", "emprestimo_santander"),
+    ("santander_cc", "CREDITO DE COBRANCA EM DINHEI RO 0000/000000000 000000", "credito",
+     "cobranca_em_dinheiro_santander"),
+])
+def test_baixa_manual_confirmada_pela_cliente(cadastro, conta, historico, operacao, regra):
+    resultado = classificar(_lancamento(cadastro, conta, historico, operacao, INICIO), cadastro.regras)
+    assert (resultado.categoria.value, resultado.regra) == ("acao_manual", regra)
 
 
 def test_data_da_regra_invalida_para_o_robo():

@@ -163,6 +163,41 @@ regras:
     motivo: "Baixa manual: não é lançado pelo robô."
     acao: "Fazer a baixa manual; sem ela o saldo da conta não fecha na conciliação."
 
+  # --- Baixa manual confirmada pela cliente (21/12/2026)
+  - nome: cambio_safra
+    categoria: acao_manual
+    bancos: ["422"]
+    operacao: debito
+    historico: '^DEBITO DE CAMBIO\b'
+    motivo: "Operação de câmbio (liquidação ou IR sobre contrato): não é lançada pelo robô."
+    acao: "Fazer a baixa manual no Contas a Pagar; sem ela o saldo da conta não fecha na conciliação."
+
+  - nome: emprestimo_santander
+    categoria: acao_manual
+    bancos: ["033"]
+    operacao: debito
+    historico: '^PREST\.? EMPREST\b'
+    motivo: "Prestação de empréstimo/financiamento: não é lançada pelo robô."
+    acao: "Fazer a baixa manual no Contas a Pagar; sem ela o saldo da conta não fecha na conciliação."
+
+  - nome: cobranca_em_dinheiro_santander
+    categoria: acao_manual
+    bancos: ["033"]
+    operacao: credito
+    historico: '^CREDITO DE COBRANCA EM DINHEI ?RO\b'   # o PDF quebra a palavra: "DINHEI RO"
+    motivo: "Recebimento de cobrança em dinheiro: não é lançado pelo robô."
+    acao: "Fazer a baixa manual; sem ela o saldo da conta não fecha na conciliação."
+
+  # Bradesco: a cliente pediu para NÃO lançar como rendimento (21/12/2026: "já está no total do resgate"). No extrato de
+  # 14/12/2026 ela vem em linha própria, somada ao saldo além do resgate: fica visível até a cliente definir.
+  - nome: rentabilidade_invest_facil
+    categoria: acao_manual
+    contas: [bradesco_cc]
+    operacao: credito
+    historico: '^RENTAB\.? ?INVEST ?FACIL'
+    motivo: "Rentabilidade do Invest Fácil: não é lançada como rendimento pelo robô (cliente, 21/12/2026)."
+    acao: "Conferir se o valor está no resgate lançado; se não estiver, o saldo da conta não fecha na conciliação."
+
   # --- Itaú: aplicação automática ("APL APLIC AUT MAIS" / "RES APLIC AUT MAIS AP") não é lançada (cliente,
   # 15-19/10/2026): não altera o saldo da conta, que é conciliado pelo "SALDO TOTAL DISPONÍVEL DIA" (conta +
   # aplicação automática). Antes das regras de aplicação/resgate, que pegariam esses históricos.
@@ -191,12 +226,21 @@ regras:
 
   # --- Cliente, 21/12/2026: ABC caução "APLICACAO" / "RESG.APLICACAO" (este também na C/C) e Bradesco Invest Fácil
   # ("APLIC.AUTOM.INVESTFACIL*", "APLIC.INVEST FACIL", "RESG.AUTOM.INVEST FACIL*") <-> conta aplicação do banco.
-  # "RESGATE INVEST FACIL" já é resgate_aplicacao. "RENTAB.INVEST FACILCRED" não foi citado: continua pendência.
+  # "RESGATE INVEST FACIL" já é resgate_aplicacao; "RENTAB.INVEST FACILCRED": regra rentabilidade_invest_facil.
   - nome: aplicacao_abc_caucao
     categoria: transferencia
     contas: [abc_caucao]
     operacao: debito
     historico: '^APLICACAO\b'
+    destino_tipo: aplicacao
+    a_partir_de: 2026-12-21
+
+  # Caixa vinculada "AP CDB 95 000082" (cliente, 21/12/2026; o de 18/12 foi lançado à mão)
+  - nome: aplicacao_cdb_caixa_vinculada
+    categoria: transferencia
+    contas: [caixa_vinculada]
+    operacao: debito
+    historico: '^AP CDB\b'
     destino_tipo: aplicacao
     a_partir_de: 2026-12-21
 
