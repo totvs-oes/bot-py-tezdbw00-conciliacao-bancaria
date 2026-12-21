@@ -70,3 +70,62 @@ def test_rentabilidade_do_invest_facil_continua_pendencia(cadastro):
 def test_data_da_regra_invalida_para_o_robo():
     with pytest.raises(ValueError, match="a_partir_de"):
         _data_da_regra({"nome": "x", "a_partir_de": "2026-12-21"})
+
+
+# --- Caixa vinculada: transferência do Itaú (reconhecida pelo par) e "ENVIO TEV" para a C/C
+def _extrato(cadastro, conta, *linhas, data=INICIO):
+    arquivo = f"{conta}.pdf"
+    return ExtratoLido(arquivo=arquivo, conta=cadastro.conta(conta), eh_detalhe_tarifas=False, banco=None,
+                       metodo="layout", aviso=None, conferencia_ok=True, saldo_anterior=Decimal("0"),
+                       lancamentos=[LancamentoExtrato(conta=cadastro.conta(conta), arquivo=arquivo, indice=i, data=data,
+                                                      historico=h, operacao=op, valor=Decimal(v))
+                                    for i, (h, op, v) in enumerate(linhas)])
+
+
+PAGAMENTO = "PAGAMENTOS A FORNECEDORES"
+
+
+def _nao_lancados(plano):
+    """Pendências de lançamento (sem as de saldo: o Itaú fictício não traz a linha de saldo do dia)."""
+    return [p.historico for p in plano.pendencias if p.historico]
+
+
+def test_pagamento_do_itau_com_credito_igual_na_vinculada_vira_uma_transferencia(cadastro):
+    plano = planejar([
+        _extrato(cadastro, "itau_cc", (PAGAMENTO, "debito", "750.00"), (PAGAMENTO, "debito", "3000.00")),
+        _extrato(cadastro, "caixa_vinculada", ("CR PIX DM 101010", "credito", "3000.00")),
+    ], cadastro, INICIO)
+    [t] = plano.transferencias
+    assert (t.origem.chave, t.destino.chave, t.valor) == ("itau_cc", "caixa_vinculada", Decimal("3000.00"))
+    assert t.historico == "TRANSF ITAU C/C P/ CEF VINC"
+    assert [l.valor for l in plano.fora_do_escopo] == [Decimal("750.00")]   # o outro pagamento não é tocado
+    assert not _nao_lancados(plano)
+
+
+@pytest.mark.parametrize("valor_itau, data", [("2999.99", INICIO), ("3000.00", ANTES)])
+def test_credito_na_vinculada_sem_par_ou_antes_do_inicio_e_pendencia(cadastro, valor_itau, data):
+    plano = planejar([
+        _extrato(cadastro, "itau_cc", (PAGAMENTO, "debito", valor_itau), data=data),
+        _extrato(cadastro, "caixa_vinculada", ("CR PIX DM 101010", "credito", "3000.00"), data=data),
+    ], cadastro, data)
+    assert not plano.transferencias
+    assert _nao_lancados(plano) == ["CR PIX DM 101010"]
+
+
+def test_um_debito_nao_serve_para_dois_creditos(cadastro):
+    plano = planejar([
+        _extrato(cadastro, "itau_cc", (PAGAMENTO, "debito", "3000.00")),
+        _extrato(cadastro, "caixa_vinculada", ("CR PIX DM 1", "credito", "3000.00"), ("CR PIX DM 2", "credito", "3000.00")),
+    ], cadastro, INICIO)
+    assert len(plano.transferencias) == 1
+    assert _nao_lancados(plano) == ["CR PIX DM 2"]
+
+
+def test_envio_tev_da_vinculada_para_a_conta_corrente(cadastro):
+    plano = planejar([
+        _extrato(cadastro, "caixa_vinculada", ("ENVIO TEV 101010", "debito", "500.00")),
+        _extrato(cadastro, "caixa_cc", ("CRED TEV 101010", "credito", "500.00")),
+    ], cadastro, INICIO)
+    [t] = plano.transferencias
+    assert (t.origem.chave, t.destino.chave, t.historico) == ("caixa_vinculada", "caixa_cc", "TRANSF CEF VINC P/ CEF C/C")
+    assert t.aviso is None and not plano.pendencias

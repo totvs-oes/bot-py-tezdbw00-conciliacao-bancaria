@@ -50,6 +50,15 @@ constantes:
     # "DES: AEROFLEX", "PIX RECEBIDO AEROFLE", "MESMA T IT", "TED RECEBIDA 104.5377.AEROFLEX", CNPJ 07.872.967
     da_aeroflex: '\bAEROFLE|\bMESMA T\s*I\s*T|07872967'
     historico: "TRANSF {so} C/C P/ {sd} C/C"
+  # Transferência de conta corrente para a Caixa vinculada (cliente, 21/12/2026: Itaú -> vinculada, R$ 202.000,00 em
+  # 18/12). O débito sai do Itaú como "PAGAMENTOS A FORNECEDORES", igual aos pagamentos comuns: só é transferência
+  # quando a vinculada recebe, no mesmo dia, um crédito de mesmo valor. Crédito sem par -> pendência.
+  transferencia_por_credito:
+    - destino: caixa_vinculada
+      credito: '^CR PIX DM\b'
+      origem: itau_cc
+      debito: '^PAGAMENTOS A FORNECEDORES$'
+      a_partir_de: 2026-12-21
   abreviacao_tipo:
     corrente: "C/C"
     caucao: "CAU"
@@ -85,6 +94,16 @@ regras:
     tipos_conta: [caucao, vinculada]
     historico: '\bTEG\b|TRANSF\.? ?EXCEDENTE|LIBERACAO DE (CONTA )?VINCULADA|SALDO VINCULADO LIBERADO|TRANSFERENCIA ENTRE C/?C|^TRANSF\b'
     destino_tipo: corrente
+
+  # Caixa: no extrato novo a vinculada transfere para a C/C como "ENVIO TEV" (antes "TRANSF RECURSO AGENCIA"); o
+  # crédito continua "CRED TEV" (extrato salvo em 21/12/2026)
+  - nome: liberacao_vinculada_caixa_tev
+    categoria: transferencia
+    contas: [caixa_vinculada]
+    operacao: debito
+    historico: '^ENVIO TEV\b'
+    destino_tipo: corrente
+    a_partir_de: 2026-12-21
 
   # Mesmo movimento visto pela conta corrente (crédito): não lança, só confere o par.
   - nome: contrapartida_liberacao

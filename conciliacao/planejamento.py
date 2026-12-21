@@ -50,7 +50,8 @@ class _Planejador:
     def executar(self) -> None:
         normais = [e for e in self.plano.extratos if not e.eh_detalhe_tarifas]
         utilizaveis = [e for e in normais if self._extrato_utilizavel(e)]
-        pareados = self._pix_entre_contas(utilizaveis)
+        pareados = self._transferencias_por_credito(utilizaveis)
+        pareados |= self._pix_entre_contas(utilizaveis, pareados)
         for extrato in utilizaveis:
             for lancamento in extrato.lancamentos:
                 if lancamento.data == self.dia and (lancamento.arquivo, lancamento.indice) not in pareados:
@@ -93,7 +94,35 @@ class _Planejador:
         return True
 
     # ------------------------------------------------------------------
-    def _pix_entre_contas(self, extratos: list[ExtratoLido]) -> set[tuple[str, int]]:
+    def _transferencias_por_credito(self, extratos: list[ExtratoLido]) -> set[tuple[str, int]]:
+        """Transferência que o banco de origem mostra como pagamento comum (constantes.transferencia_por_credito): só é
+        reconhecida pelo par débito + crédito de mesmo valor, no dia, nas duas contas configuradas. Devolve os
+        lançamentos usados; o que ficar sem par segue para as regras normais."""
+        do_dia = [l for e in extratos for l in e.lancamentos if l.data == self.dia]
+        usados: set[tuple[str, int]] = set()
+        for config in self.cadastro.constantes.get("transferencia_por_credito") or ():
+            if self.dia < config["a_partir_de"]:
+                continue
+
+            def lado(conta: str, operacao: str) -> list[LancamentoExtrato]:
+                return [l for l in do_dia if l.conta.chave == config[conta] and l.operacao == operacao
+                        and re.search(config[operacao], normalizar(l.historico))]
+
+            debitos = lado("origem", "debito")
+            for credito in lado("destino", "credito"):
+                debito = next((d for d in debitos if d.valor == credito.valor
+                               and (d.arquivo, d.indice) not in usados), None)
+                if debito is None:
+                    continue
+                usados |= {(debito.arquivo, debito.indice), (credito.arquivo, credito.indice)}
+                self.transferencias_do_extrato.append(Transferencia(
+                    rotina=Rotina.TRANSFERENCIA, data=self.dia, valor=credito.valor, origem=debito.conta,
+                    destino=credito.conta, historico=self._historico_transferencia(None, debito.conta, credito.conta),
+                    origem_extrato=f"{debito.arquivo}#{debito.indice}"))
+        return usados
+
+    def _pix_entre_contas(self, extratos: list[ExtratoLido],
+                          ja_usados: Iterable[tuple[str, int]] = ()) -> set[tuple[str, int]]:
         """PIX entre contas correntes da Aeroflex (cliente, 20/10/2026: Bradesco "PIX ENVIADO DES: AEROFLEX", Santander
         "PAGFOR PIX OUTRA INST- MESMA TIT", ABC "PAGAMENTO PIX" -> Itaú "PIX RECEBIDO AEROFLE"). O destino só é
         conhecido pelo crédito: débito de PIX + crédito de PIX da Aeroflex, mesmo valor, outra conta corrente = uma
@@ -103,7 +132,7 @@ class _Planejador:
             return set()
         debito, credito, aeroflex = (re.compile(config[k]) for k in ("debito", "credito", "da_aeroflex"))
         do_dia = [l for e in extratos if e.conta and e.conta.tipo.value == "corrente"
-                  for l in e.lancamentos if l.data == self.dia]
+                  for l in e.lancamentos if l.data == self.dia and (l.arquivo, l.indice) not in ja_usados]
         saidas = [l for l in do_dia if l.operacao == "debito" and debito.search(normalizar(l.historico))
                   and not credito.search(normalizar(l.historico))]
         entradas = [l for l in do_dia if l.operacao == "credito" and credito.search(normalizar(l.historico))
