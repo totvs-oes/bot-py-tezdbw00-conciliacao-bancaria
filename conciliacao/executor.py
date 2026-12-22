@@ -278,7 +278,7 @@ class Executor:
                 continue
             try:
                 conciliou, saldo_protheus, observacao = conciliador.conciliar(sessao, conciliacao, ensaio=self.ensaio)
-            except MensagemProtheus as mensagem:
+            except (MensagemProtheus, conciliador.ContaTrocada) as mensagem:   # só esta conta; segue para a próxima
                 self.registro.marcar_conciliacao(conciliacao, ERRO, detalhe=str(mensagem))
                 self.resultado.conciliacoes[chave] = (ERRO, str(mensagem))
                 continue

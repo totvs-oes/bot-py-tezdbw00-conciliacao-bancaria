@@ -25,6 +25,13 @@ from conciliacao.protheus.tela import ErroDeTela, MensagemProtheus, Tela
 
 log = logging.getLogger(__name__)
 
+TENTATIVAS_FILTRO = 3   # vezes que a conta é filtrada de novo quando o Conciliador abre os saldos de outra
+
+
+class ContaTrocada(ErroDeTela):
+    """O Conciliador insistiu em mostrar os saldos de outra conta. Nada foi conciliado; só esta conta fica de fora."""
+
+
 RE_VALOR = re.compile(r"-?\d{1,3}(?:\.\d{3})*,\d{2}")
 
 
@@ -153,8 +160,9 @@ def _fechar_modais(tela: Tela, f: Frame) -> None:
         tela.page.wait_for_timeout(1000)
 
 
-def _preparar(tela: Tela, f: Frame, conciliacao: Conciliacao) -> None:
-    """Sai de uma conciliação aberta (se houver), escolhe a 0024, filtra conta/data e aplica."""
+def _preparar(tela: Tela, f: Frame, conciliacao: Conciliacao, redigitar: bool = False) -> None:
+    """Sai de uma conciliação aberta (se houver), escolhe a 0024, filtra conta/data e aplica.
+    redigitar=True: digita todos os filtros de novo, mesmo os que já mostram o valor certo."""
     tela.page.wait_for_timeout(1000)
     _aguardar_ocioso(tela)
     _fechar_modais(tela, f)
@@ -182,21 +190,21 @@ def _preparar(tela: Tela, f: Frame, conciliacao: Conciliacao) -> None:
     filtros = ((s.CONC_FILTRO_DATA_DE, data), (s.CONC_FILTRO_DATA_ATE, data),
                (s.CONC_FILTRO_BANCO, conta.banco), (s.CONC_FILTRO_AGENCIA, conta.agencia),
                (s.CONC_FILTRO_CONTA, conta.numero))
-    _preencher_filtros(tela, f, filtros)
+    _preencher_filtros(tela, f, filtros, redigitar=redigitar)
     _esperar(tela, f.get_by_role("button", name=s.CONC_APLICAR_FILTRO), "aplicar_filtro").click()
     _esperar(tela, f.get_by_role("button", name=s.CONC_SALDOS), "saldos_bancarios")
     tela.page.wait_for_timeout(2000)
     tela.print(f"conciliador_{conta.chave}_filtrado")
 
 
-def _preencher_filtros(tela: Tela, f: Frame, filtros, tentativas: int = 3) -> None:
+def _preencher_filtros(tela: Tela, f: Frame, filtros, tentativas: int = 3, redigitar: bool = False) -> None:
     """Preenche os filtros e CONFERE TODOS de novo logo antes do Aplicar. Ao abrir, o painel recarrega
     sozinho os filtros da última vez, com atraso: em 05/10/2026 o Banco mostrou "237" logo após digitar e
     depois voltou para "001" (conta anterior) — o saldo lido seria de outra conta."""
     for tentativa in range(1, tentativas + 1):
         for rotulo, valor in filtros:
             campo = _esperar(tela, f.get_by_label(rotulo, exact=True), f"filtro_{rotulo}")
-            if campo.input_value().strip() == valor:
+            if campo.input_value().strip() == valor and not (redigitar and tentativa == 1):
                 continue
             campo.click()
             campo.fill("")
@@ -223,13 +231,31 @@ def ler_saldos(tela: Tela, f: Frame, conciliacao: Conciliacao) -> dict[str, Opti
     conta_tela = re.search(r"Conta:\s*([\d\s-]+?)\s+Quantidade", texto)
     esperado = f"{conciliacao.conta.banco} - {conciliacao.conta.agencia} - {conciliacao.conta.numero}"
     if not conta_tela or conta_tela.group(1).strip() != esperado:
-        raise ErroDeTela(f"Saldos bancários de outra conta: tela {conta_tela and conta_tela.group(1)!r}, esperado {esperado!r}")
+        raise ContaTrocada(f"Saldos bancários de outra conta: tela {conta_tela and conta_tela.group(1)!r}, esperado {esperado!r}")
     saldos = saldos_do_modal(texto)
     if saldos[s.CONC_SALDO_ATUAL] is None:
         raise ErroDeTela(f"Não consegui ler o '{s.CONC_SALDO_ATUAL}' em: {texto[:300]}")
     tela.print(f"conciliador_{conciliacao.conta.chave}_saldos")
     modal.get_by_role("button", name=s.CONC_FECHAR, exact=True).first.click()
     return saldos
+
+
+def _filtrar_e_ler_saldos(tela: Tela, f: Frame, conciliacao: Conciliacao) -> dict[str, Optional[Decimal]]:
+    """Filtra a conta e lê os saldos, refazendo o filtro se o Conciliador abrir outra conta.
+
+    Produção, 22/12/2026: os filtros mostravam 341/4685/06896, mas os saldos vieram de 707/4685/06896 (banco da conta
+    anterior), e o dia parou com 7 contas sem verificar. É intermitente (a mesma sequência leu certo minutos depois)."""
+    for tentativa in range(1, TENTATIVAS_FILTRO + 1):
+        _preparar(tela, f, conciliacao, redigitar=tentativa > 1)
+        try:
+            return ler_saldos(tela, f, conciliacao)
+        except ContaTrocada as erro:
+            log.warning("%s (tentativa %d de %d)", erro, tentativa, TENTATIVAS_FILTRO)
+            tela.print(f"conciliador_{conciliacao.conta.chave}_conta_trocada")
+            if tentativa == TENTATIVAS_FILTRO:
+                _fechar_modais(tela, f)   # a próxima conta começa com a tela livre
+                raise
+    raise AssertionError("inalcançável")
 
 
 def conciliar(sessao: SessaoProtheus, conciliacao: Conciliacao,
@@ -241,8 +267,7 @@ def conciliar(sessao: SessaoProtheus, conciliacao: Conciliacao,
     """
     tela = sessao.abrir_rotina(s.ROTINA_CONCILIADOR)
     f = _frame(tela)
-    _preparar(tela, f, conciliacao)
-    saldos = ler_saldos(tela, f, conciliacao)
+    saldos = _filtrar_e_ler_saldos(tela, f, conciliacao)
     saldo_protheus = saldos[s.CONC_SALDO_ATUAL]
     log.info("Conta %s: saldo Protheus %s x extrato %s", conciliacao.conta, saldo_protheus, conciliacao.saldo_extrato)
     if saldo_protheus != conciliacao.saldo_extrato:
