@@ -27,6 +27,9 @@ log = logging.getLogger(__name__)
 ESPERA_RETENTATIVA = 5 * 60  # segundos (spec v1.2: "tentar novamente após 5 minutos")
 MAX_SESSOES = 5              # teto de sessões (login) por execução, mesmo com progresso entre as falhas
 LOTE_REST = 10               # lançamentos por chamada: se cair no meio, só um lote fica incerto
+# Recusa do REST que a tela aceita: em 22/12/2026 o resgate do Santander foi recusado 3 vezes pelo REST com "conta
+# bloqueada" e gravado pela tela. SÓ esta: outra recusa (ex.: lançamento já existente) refeita na tela pode duplicar.
+RECUSA_REFEITA_NA_TELA = "CCBLOCKED"
 FALHAS_TECNICAS = (ErroDeTela, ErroPlaywright, TimeoutError, ConnectionError)
 
 DIVERGENTE = "divergente"
@@ -70,6 +73,7 @@ class Executor:
         # "Dados não Encontrados" (15/10/2026: usuário sem acesso a todas as filiais não via parte dos lançamentos)
         self.refazer_conciliacao = refazer_conciliacao
         self.refazer_conciliacao_contas = refazer_conciliacao_contas   # Safra retroativo: só as contas do ATUALIZADO
+        self.refazer_na_tela: set[str] = set()   # chaves que o REST recusou por conta bloqueada (não gravou)
         self.resultado = ResultadoExecucao()
 
     def executar(self) -> ResultadoExecucao:
@@ -87,7 +91,7 @@ class Executor:
         if self.por_rest:
             self.resultado.canal = f"REST ({self.cliente_rest.servidor})" if self.cliente_rest else "REST"
             # Só abre a tela com o REST terminado: conciliar no meio dos lançamentos compararia saldo incompleto
-            if not self._lancar_por_rest() or Rotina.CONCILIACAO not in self.rotinas:
+            if not self._lancar_por_rest() or not (self.refazer_na_tela or Rotina.CONCILIACAO in self.rotinas):
                 self._coletar_status()
                 return self.resultado
 
@@ -97,7 +101,7 @@ class Executor:
             try:
                 with SessaoProtheus(self.ambiente, self.plano.data_movimento, self.cadastro.constantes["filial"],
                                     self.pasta_prints, cdp_url=self.ambiente.protheus_cdp_url) as sessao:
-                    if not self.por_rest:
+                    if not self.por_rest or self.refazer_na_tela:   # antes de conciliar: entra no saldo lido
                         self._executar_itens(sessao)
                     self._executar_conciliacoes(sessao)
                 self.resultado.erro_geral = None
@@ -173,6 +177,9 @@ class Executor:
             self.registro.marcar(item.chave, CONCLUIDO)
         elif status == "erro":   # o REST garante que não incluiu
             self._falhou(item, f"Protheus recusou: {mensagem}", recusado=True)
+            if RECUSA_REFEITA_NA_TELA in mensagem:
+                self.refazer_na_tela.add(item.chave)
+                log.info("%s %s: será lançado pela tela", item.rotina.value, item.chave)
         else:                    # sem resposta para a chave ou status novo (ex.: "ignorado"): conferir no Protheus
             self._falhou(item, f"REST não confirmou o lançamento (status '{status or 'ausente'}'). {mensagem}".strip())
 
@@ -187,7 +194,7 @@ class Executor:
     def _executar_itens(self, sessao: SessaoProtheus) -> None:
         feitos = 0
         for item in self.plano.itens():
-            if item.rotina not in self.rotinas:
+            if item.rotina not in self.rotinas or (self.por_rest and item.chave not in self.refazer_na_tela):
                 continue
             status = self.registro.status(item.chave)
             if status not in PODE_EXECUTAR:
@@ -200,6 +207,8 @@ class Executor:
                      item.contas(), formatar_brl(item.valor), item.documento)
             try:
                 self._executar_item(sessao, item)
+                if self.por_rest and self.registro.status(item.chave) == CONCLUIDO:
+                    self.registro.marcar(item.chave, CONCLUIDO, "REST recusou (conta bloqueada); lançado pela tela.")
             finally:
                 sessao.tela.page.set_default_timeout(TIMEOUT_PADRAO)
 

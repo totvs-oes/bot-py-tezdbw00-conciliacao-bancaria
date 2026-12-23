@@ -98,6 +98,8 @@ transferências ao REST (lotes de 10), espera as respostas, concilia pela tela e
   arquivo, e use outra `PASTA_SAIDA` ao testar na homologação.
 - Recusado pelo Protheus: fica `erro` e é reenviado na próxima execução. Sem resposta: fica `incerto`, nunca é
   reenviado, e alguém confere no Protheus. Nos dois casos as contas do lançamento não são conciliadas.
+- REST recusou por conta bloqueada (`CCBLOCKED`): o robô lança esse item pela tela, na mesma execução, antes de conciliar
+  (o relatório mostra na coluna Obs.). Qualquer outra recusa fica como erro.
 - REST fora do ar: tenta de novo em 5 minutos; se falhar outra vez, para antes da conciliação e avisa TI + operação.
 - `executar --ensaio` não chama o REST: grava o que enviaria em `saida\<data>\rest_ensaio.json` e só lê os saldos.
 - Voltar para as telas: `LANCAMENTOS_POR=robo`. O controle é o mesmo, então nada é lançado de novo.

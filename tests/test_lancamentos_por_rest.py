@@ -13,7 +13,7 @@ from conciliacao.modelos import Rotina
 from conciliacao.planejamento import planejar
 from conciliacao.protheus.rest import ClienteRest, NaoEnviado, SemConfirmacao
 from conciliacao.protheus.sessao import SessaoProtheus
-from conciliacao.protheus.tela import ErroDeTela
+from conciliacao.protheus.tela import ErroDeTela, MensagemProtheus
 from conciliacao.registro import CONCLUIDO, ERRO, INCERTO, PLANEJADO, Registro
 from conciliacao.relatorio import gerar_markdown
 from conciliacao.servico import Desfecho, Modo, Pedido
@@ -106,6 +106,53 @@ def test_recusado_fica_erro_conta_nao_concilia_e_a_proxima_execucao_reenvia(cena
     cenario.enviados.clear()
     cenario.executar()
     assert cenario.enviados == [[item.chave]]
+
+
+def _recusar(indice, mensagem):
+    def responder(pedido):
+        corpo = _aceitar(pedido).json()
+        corpo["lancamentos"][indice] |= {"status": "erro", "mensagem": mensagem}
+        return httpx.Response(200, json=corpo)
+    return responder
+
+
+BLOQUEADA = "FINA100 rejeitou o lancamento: AJUDA:CCBLOCKED Conta corrente bloqueada para novas movimentações"
+
+
+def test_conta_bloqueada_no_rest_e_lancada_pela_tela_antes_de_conciliar(cenario):
+    """Produção, 22/12/2026: resgate do Santander recusado pelo REST e aceito pela tela."""
+    item = cenario.plano.itens()[1]
+    resultado = cenario.executar(_recusar(1, BLOQUEADA))
+    assert cenario.eventos.count("lancou_pela_tela") == 1
+    assert cenario.eventos[cenario.eventos.index("tela") + 1] == "lancou_pela_tela"
+    assert set(cenario.status()) == {CONCLUIDO} and "pela tela" in resultado.detalhes_itens[item.chave]
+    assert {s for s, _ in resultado.conciliacoes.values()} == {CONCILIADO}
+    n = len(cenario.enviados)
+    cenario.executar()   # rodar de novo não lança outra vez, nem pelo REST nem pela tela
+    assert len(cenario.enviados) == n and cenario.eventos.count("lancou_pela_tela") == 1
+
+
+def test_conta_bloqueada_vai_para_a_tela_mesmo_sem_a_rotina_de_conciliacao(cenario):
+    cenario.executar(_recusar(0, BLOQUEADA), rotinas={Rotina.TRANSFERENCIA})
+    assert cenario.eventos.count("lancou_pela_tela") == 1
+    assert {cenario.registro.status(i.chave) for i in cenario.plano.transferencias} == {CONCLUIDO}
+
+
+def test_tela_tambem_recusa_fica_erro_e_as_outras_contas_conciliam(cenario, monkeypatch):
+    def recusar(*_a, **_k):
+        raise MensagemProtheus("Conta corrente bloqueada")
+    monkeypatch.setattr(modulo, "_funcao", lambda _item: recusar)
+    monkeypatch.setattr(modulo.movimento_bancario, "descartar_formulario", lambda *_: True)
+    item = cenario.plano.itens()[0]
+    resultado = cenario.executar(_recusar(0, BLOQUEADA))
+    assert cenario.registro.status(item.chave) == ERRO and not resultado.erro_geral
+    assert CONCILIADO in {s for s, _ in resultado.conciliacoes.values()}
+
+
+def test_outra_recusa_do_rest_nunca_vai_para_a_tela(cenario):
+    """Ex.: o REST passar a recusar lançamento já existente; pela tela, duplicaria."""
+    cenario.executar(_recusar(0, "Lançamento já existente"))
+    assert "lancou_pela_tela" not in cenario.eventos and cenario.status()[0] == ERRO
 
 
 def test_sem_resposta_o_lote_fica_incerto_e_nunca_e_reenviado(cenario):
