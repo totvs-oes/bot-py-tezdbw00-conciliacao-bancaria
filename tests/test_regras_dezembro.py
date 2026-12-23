@@ -76,6 +76,21 @@ def test_baixa_manual_confirmada_pela_cliente(cadastro, conta, historico, operac
     assert (resultado.categoria.value, resultado.regra) == ("acao_manual", regra)
 
 
+def test_resgate_do_fundo_do_bb_vira_transferencia(cadastro):
+    plano = _plano(cadastro, "bb_cc", "BB RF LP Empresa", "credito", date(2026, 12, 22))
+    [t] = plano.transferencias
+    assert (t.origem.chave, t.destino.chave, t.valor) == ("bb_aplic", "bb_cc", Decimal("100.00"))
+    assert t.historico == "TRANSF BB RESGATE APLIC P/ BB CC"
+    assert not plano.pendencias
+
+
+@pytest.mark.parametrize("operacao, data", [("credito", INICIO), ("debito", date(2026, 12, 22))])
+def test_fundo_do_bb_em_21_12_ou_a_debito_continua_pendencia(cadastro, operacao, data):
+    plano = _plano(cadastro, "bb_cc", "BB RF LP Empresa", operacao, data)
+    assert not list(plano.itens())
+    assert len(plano.pendencias) == 1
+
+
 def test_data_da_regra_invalida_para_o_robo():
     with pytest.raises(ValueError, match="a_partir_de"):
         _data_da_regra({"nome": "x", "a_partir_de": "2026-12-21"})

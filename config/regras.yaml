@@ -253,6 +253,16 @@ regras:
     historico_protheus: "TRANSF {so} RESGATE APLIC P/ {sd} {td}"
     a_partir_de: 2026-12-21
 
+    
+  - nome: resgate_fundo_bb
+    categoria: transferencia
+    contas: [bb_cc]
+    operacao: credito
+    historico: '^BB RF LP EMPRESA\b'
+    origem_tipo: aplicacao
+    historico_protheus: "TRANSF {so} RESGATE APLIC P/ {sd} CC"
+    a_partir_de: 2026-12-22
+
   - nome: aplicacao_invest_facil
     categoria: transferencia
     contas: [bradesco_cc]
